@@ -80,6 +80,19 @@ async function run(width){
  assert.notEqual(q('.drawer').style.getPropertyValue('--bar'),'rgb(64,165,153)');
  await click(q('.night-toggle'));assert.equal(appearance.value,'day');
  changeTheme('auto');assert(!d.querySelector('#stsd-independent'));assert(q('.night-toggle').hidden);
+ // A wallpaper prevents resolving an opaque background.
+ const targets=[...ch.querySelectorAll('.mes_text')];
+ const wallSaved=targets.map(el=>[el.style.backgroundColor,el.style.backgroundImage]);
+ for(const el of targets){el.style.backgroundColor='transparent';el.style.backgroundImage='url(wallpaper.png)';}
+ const followed=mode=>{
+  changeTheme(mode);changeTheme('auto');
+  return ['.drawer','.dock','.turnbar'].map(sel=>['--bg','--fg','--bar','--accent','--tile','--line'].map(k=>q(sel).style.getPropertyValue(k)));
+ };
+ const dayPath=followed('day'),nightPath=followed('night');
+ assert.deepEqual(dayPath,nightPath);
+ assert.deepEqual(dayPath[0],dayPath[2]);
+ targets.forEach((el,i)=>{[el.style.backgroundColor,el.style.backgroundImage]=wallSaved[i];});
+ changeTheme('auto');
  const box=ch.querySelector('[mesid="3"] .mes_text');
  box.firstChild.data='仅摘要';frame.style.cssText='opacity:1;visibility:visible';await wait(360);
  assert.equal(ch.querySelector('.stsd-prose-copy')?.shadowRoot.textContent,'原生正常');
@@ -155,7 +168,7 @@ async function run(width){
  w.fetch=async (url,opts)=>({ok:true,json:async()=>{
   if(url.endsWith('discover'))return ['SillyTavern-Story-Directory','SillyTavern-Story-Directory-Test'].map(n=>({name:'third-party/'+n,type:'local'}));
   if(url.endsWith('update')){target=JSON.parse(opts.body).extensionName;return {isUpToDate:true};}
-  return {version:'1.7.6'};
+  return {version:'1.7.7'};
  }});
  await click([...settings.querySelectorAll('button')].find(n=>n.textContent.includes('仅更新此插件')));
  assert.equal(target,'SillyTavern-Story-Directory-Test');
