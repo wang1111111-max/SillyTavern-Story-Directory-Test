@@ -2,11 +2,17 @@ const {JSDOM}=require('jsdom'),fs=require('node:fs'),assert=require('node:assert
 const source=fs.readFileSync(process.argv[2]||'index.js','utf8');
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function run(width){
- const dom=new JSDOM('<body><div id="extensions_settings"></div><div id="sheld"><div id="chat"></div></div></body>',{url:'https://example.invalid',runScripts:'outside-only',pretendToBeVisual:true});
+ const dom=new JSDOM('<body><div id="extensions_settings" style="color:rgb(245, 240, 220)"></div><div id="extensionsMenu"></div><div id="sheld"><div id="chat"></div></div></body>',{url:'https://example.invalid',runScripts:'outside-only',pretendToBeVisual:true});
  const w=dom.window,d=w.document,ch=d.querySelector('#chat');
  try{
  w.innerWidth=width;w.structuredClone=structuredClone;w.confirm=()=>true;
  const proto=w.HTMLElement.prototype;
+ if(width===390){
+  const matches=proto.matches;
+  proto.matches=function(sel){return sel===':popover-open'?!!this.openLayer:matches.call(this,sel)};
+  proto.showPopover=function(){assert(this.isConnected);this.openLayer=true;};
+  proto.hidePopover=function(){this.openLayer=false;};
+ }
  proto.getClientRects=()=>[{width:100,height:80}];
  proto.getBoundingClientRect=()=>({height:65,width:150});
  w.Range.prototype.getClientRects=proto.getClientRects;
@@ -32,7 +38,10 @@ async function run(width){
  const root=d.getElementById('stsd-root').shadowRoot,q=s=>root.querySelector(s),click=async el=>{assert(el);el.click();await wait(30)};
  const jump=async id=>{q('.jumpbar input').value=id;await click(q('.jumpbar button'));};
  const body=()=>[...root.querySelectorAll('#stsd-fallback-message div')].map(n=>n.shadowRoot?.querySelector('.content')?.textContent||'').join('');
- await click(q('.launch'));await jump(2);
+ assert(!q('.launch').hidden);assert.equal(parseFloat(q('.launch').style.left),width-124);
+ assert.equal(d.querySelector('#extensionsMenu .list-group-item').textContent,'小说阅读');
+ if(width===390)assert(q('.launch').openLayer);
+ await click(q('.launch'));assert(q('.launch').hidden);assert(!q('.launch').openLayer);assert(q('.count').hidden);await jump(2);
  if(process.argv[2]){await jump(593);console.log(width,'before',q('.current').textContent,ch.querySelector('.stsd-selected')?.textContent);return;}
  assert.equal(body(),full);assert.equal(q('.list').children.length,40);
  assert.equal(root.querySelectorAll('.drawer details details').length,5);
@@ -61,16 +70,24 @@ async function run(width){
  await click(q('.dock button:last-child'));assert.equal(JSON.stringify(chat),original);
  assert.equal(ghost.style.display,'');assert.equal(box.style.fontSize,'');assert.deepEqual([...ch.children],initial);assert.equal(ch.querySelector('details').open,false);assert.equal(ch.querySelector('[mesid="2"]').getAttribute('is_system'),'true');
  assert(!q('#stsd-fallback-message'));assert(initial.every(n=>!n.style.display));const settings=d.querySelector('#stsd-settings-host').shadowRoot;
- assert.equal(settings.querySelectorAll('details').length,5);
- await click(settings.querySelector('[data-pref=float]'));assert(q('.launch').hidden);
+ assert.equal(settings.querySelectorAll('details.options').length,5);
+ const parent=settings.querySelector('details.settings');assert(!parent.open);parent.open=true;
+ assert.equal(parent.style.getPropertyValue('--fg'),'rgb(245, 240, 220)');
+ assert(!q('.launch').hidden);
+ if(width===390)assert(q('.launch').openLayer);
+ await click(settings.querySelector('[data-pref=float]'));assert(q('.launch').hidden);assert(!q('.launch').openLayer);
  await click(settings.querySelector('[data-pref=float]'));assert(!q('.launch').hidden);
+ await click([...settings.querySelectorAll('button')].find(n=>n.textContent.includes('找回悬浮入口')));
+ assert.equal(q('.launch').style.left,'12px');assert(!q('.launch').hidden);
+ w.innerHeight=310;w.dispatchEvent(new w.Event('resize'));assert(parseFloat(q('.launch').style.top)<266);
+ root.host.remove();w.dispatchEvent(new w.Event('resize'));assert(root.host.isConnected);
  assert([...settings.querySelectorAll('button')].some(n=>n.textContent.includes('仅更新此插件')));
  let target;
  c.getRequestHeaders=()=>({});
  w.fetch=async (url,opts)=>({ok:true,json:async()=>{
   if(url.endsWith('discover'))return ['SillyTavern-Story-Directory','SillyTavern-Story-Directory-Test'].map(n=>({name:'third-party/'+n,type:'local'}));
   if(url.endsWith('update')){target=JSON.parse(opts.body).extensionName;return {isUpToDate:true};}
-  return {version:'1.7.1'};
+  return {version:'1.7.2'};
  }});
  await click([...settings.querySelectorAll('button')].find(n=>n.textContent.includes('仅更新此插件')));
  assert.equal(target,'SillyTavern-Story-Directory-Test');

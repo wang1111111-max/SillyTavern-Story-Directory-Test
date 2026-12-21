@@ -1,4 +1,4 @@
-// Story Directory 1.7.1 — isolated reader controls, native message rendering.
+// Story Directory 1.7.2 — isolated reader controls, native message rendering.
 (()=>{
 // Story Directory 1.2.1 — bundled parser, no secondary module request.
 // Read-only parser: no HTML execution, no chat writes.
@@ -41,7 +41,7 @@ function matches(row,q,filter,marks) {
   return `${row.scene} ${row.title} ${row.preview}`.toLowerCase().includes(query) || row.searchable.includes(query);
 }
 
-const VERSION='1.7.1', NS='st-story-dir-test';
+const VERSION='1.7.2', NS='st-story-dir-test';
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
 const context=()=>globalThis.SillyTavern?.getContext?.();
 const chatKey=c=>JSON.stringify([c?.characterId??null,c?.groupId??null,c?.chatId??null]);
@@ -61,12 +61,49 @@ try{
 }catch{}
 const darkMedia=globalThis.matchMedia?.('(prefers-color-scheme: dark)');
 function persist(){try{localStorage.setItem(NS+':prefs',JSON.stringify(prefs));}catch{}}
-function positionLaunch(){
- launch.hidden=reading||!prefs.float;
- launch.style.left=prefs.side==='left'?'12px':'auto';
- launch.style.right=prefs.side==='left'?'auto':'12px';
- launch.style.bottom='min(calc('+prefs.offset+'px + env(safe-area-inset-bottom,0px)), 80dvh)';
+function hideLaunch(){
+ if(launch.hasAttribute('popover')){
+  try{launch.hidePopover();}catch{}
+  launch.removeAttribute('popover');
+ }
+ launch.hidden=true;
 }
+function positionLaunch(){
+ if(!launch||!root)return;
+ if(!root.host.isConnected)document.body.append(root.host);
+ if(reading||!prefs.float){hideLaunch();return;}
+ launch.hidden=false;
+ const viewport=globalThis.visualViewport;
+ const w=viewport?.width||innerWidth,h=viewport?.height||innerHeight;
+ const x=viewport?.offsetLeft||0,y=viewport?.offsetTop||0;
+ const width=Math.min(112,Math.max(44,w-24));
+ const offset=Math.min(Math.max(12,Number(prefs.offset)||86),Math.max(12,h-60));
+ Object.assign(launch.style,{position:'fixed',margin:'0',inset:'auto',width:width+'px',minWidth:'0',height:'44px',
+  left:(x+(prefs.side==='left'?12:Math.max(12,w-width-12)))+'px',
+  top:(y+Math.max(8,h-offset-44))+'px',zIndex:'2147483647',pointerEvents:'auto',visibility:'visible',opacity:'1'});
+ // Use the native top layer only for the small button, never the whole idle viewport.
+ if(typeof launch.showPopover==='function'){
+  try{
+   launch.setAttribute('popover','manual');
+   if(!launch.matches(':popover-open'))launch.showPopover();
+   if(launch.matches(':popover-open'))return;
+  }catch{}
+  launch.removeAttribute('popover');
+ }
+ if(root.host.parentNode!==document.documentElement)document.documentElement.append(root.host);
+}
+function resetLaunch(){
+ prefs.float=true;prefs.side='left';prefs.offset=160;persist();
+ for(const panel of [root,settingsRoot])for(const n of panel?.querySelectorAll('[data-pref]')||[]){
+  const k=n.dataset.pref;if(k==='float')n.checked=true;
+  if(k==='offset'||k==='side')n.value=prefs[k];
+ }
+ hideLaunch();positionLaunch();report(reading?'退出阅读后，入口将显示在左侧':'悬浮入口已移到左侧');
+}
+for(const obj of [globalThis,globalThis.visualViewport]){
+ obj?.addEventListener?.('resize',positionLaunch);
+}
+globalThis.visualViewport?.addEventListener('scroll',positionLaunch);
 function included(r){
  return r.isSystem?(prefs.hide):r.isChar||(prefs.users&&r.isUser);
 }
@@ -95,9 +132,13 @@ function settingsPanel(box,modeRow,tools,updates=[]){
  const adv=group('高级设置');field(adv,'显示悬浮入口','float');
  field(adv,'悬浮位置','side',[['left','左侧'],['right','右侧']]);
  field(adv,'距底部','offset',[36,86,160,240,320].map(n=>[n,n+' px']));
- adv.append(...updates);
+ adv.append(btn('找回悬浮入口（移到左侧）',resetLaunch),e('p','meta','入口显示在聊天界面。阅读时自动收起，退出后恢复。'),...updates);
 }
-const optionsCSS=`.drawer .jumpbar{grid-template-columns:auto minmax(42px,1fr) auto auto;gap:4px}
+const optionsCSS=`.launch::backdrop{pointer-events:none;background:transparent}
+.launch{padding:0 8px;white-space:nowrap;border-radius:24px;box-shadow:0 3px 16px #0004}
+:host([data-launch-dark]) .launch{--bg:#222630;--fg:#fafafa;--line:#717887}
+:host(:not([data-launch-dark])) .launch{--bg:#fafafa;--fg:#202631;--line:#858f9d}
+.drawer .jumpbar{grid-template-columns:auto minmax(42px,1fr) auto auto;gap:4px}
 .jumpbar select,.jumpbar input{padding-inline:5px}
 .drawer .item strong{font-family:var(--story-font,system-ui);font-size:clamp(14px,var(--story-size,16px),22px)}
 .options{border:1px solid var(--line);border-radius:9px;margin:5px 0;padding:0 10px;background:var(--bg);color:var(--fg)}
@@ -333,7 +374,7 @@ function native(id){const nodes=nativeNodes(id);return nodes.reverse().sort((a,b
 function chapters(){const a=rows.filter(navigable);return a.length?a:rows.filter(r=>!r.isSystem||prefs.hide);}
 function update(){updateRenderMode();const r=rows[active];current.textContent=r?`${r.chapter?'第 '+r.chapter+' / '+chapters().length+' 章 · ':''}${r.title}`:'请选择章节';current.title=r?`#${r.id} ${r.title}`:'';if(pairMode&&r)current.textContent='U+C · '+current.textContent;if(modeSelect){modeSelect.value=pairMode?'pair':'char';modeSelect.disabled=busy;}floor.max=String(numberMode.value==='chapter'?chapters().length:Math.max(0,rows.length-1));if(root.activeElement!==floor)floor.value=r?String(numberMode.value==='chapter'?r.chapter:r.id):'';prev.disabled=busy||!chapters().some(x=>x.id<active);next.disabled=busy||!chapters().some(x=>x.id>active);mark.disabled=busy||!r;mark.textContent=marks.has(active)?'★':'☆';mark.title=marks.has(active)?'取消收藏':'收藏';}
 function resultsForDrawer(){const q=search.value;return rows.filter(r=>(filter.value!=="hide"||r.isSystem)&&matches(r,q,/^#\d+$/.test(q.trim())?'all':filter.value,marks));}
-function render(){const results=resultsForDrawer();const max=Math.max(0,Math.ceil(results.length/pageSize)-1);page=Math.max(0,Math.min(page,max));list.replaceChildren();for(const r of results.slice(page*pageSize,(page+1)*pageSize)){const b=btn('',()=>jump(r.id),'item');b.disabled=busy;b.setAttribute('aria-current',String(selectedIds().includes(r.id)));b.append(e('span','meta',`${r.chapter?'第 '+r.chapter+' 章 · ':''}#${r.id} · ${r.isUser?'U':r.isChar?'C':'系统'}${pairMode&&r.isChar&&pairByChar.has(r.id)?' + U #'+pairByChar.get(r.id):''}${r.isSystem?' · Hide':''}${r.theater?' · 小剧场':''}${marks.has(r.id)?' · ★':''}`),e('strong','',r.title));list.append(b);}if(!results.length)list.append(e('p','','没有匹配的楼层'));count.textContent=`${chapters().length} 章 / ${rows.length} 楼 · ${results.length} 条`;pager.textContent=`${page+1} / ${max+1}`;backPage.disabled=page===0;forwardPage.disabled=page===max;update();}
+function render(){const results=resultsForDrawer();const max=Math.max(0,Math.ceil(results.length/pageSize)-1);page=Math.max(0,Math.min(page,max));list.replaceChildren();for(const r of results.slice(page*pageSize,(page+1)*pageSize)){const b=btn('',()=>jump(r.id),'item');b.disabled=busy;b.setAttribute('aria-current',String(selectedIds().includes(r.id)));b.append(e('span','meta',`${r.chapter?'第 '+r.chapter+' 章 · ':''}#${r.id} · ${r.isUser?'U':r.isChar?'C':'系统'}${pairMode&&r.isChar&&pairByChar.has(r.id)?' + U #'+pairByChar.get(r.id):''}${r.isSystem?' · Hide':''}${r.theater?' · 小剧场':''}${marks.has(r.id)?' · ★':''}`),e('strong','',r.title));list.append(b);}if(!results.length)list.append(e('p','','没有匹配的楼层'));count.hidden=filter.value==='chars'&&!search.value.trim();count.textContent=count.hidden?'':'找到 '+results.length+' 条';pager.textContent=`${page+1} / ${max+1}`;backPage.disabled=page===0;forwardPage.disabled=page===max;update();}
 function openDrawer(){drawer.hidden=false;const idx=resultsForDrawer().findIndex(r=>r.id===active);if(idx>=0)page=Math.floor(idx/pageSize);render();list.scrollTop=0;}
 function closeDrawer(){drawer.hidden=true;}
 const actions='#chat .mes_buttons,#chat .mes_edit_buttons,#chat .mes_edit,#chat .swipe_left,#chat .swipe_right,#chat .swipeRightBlock,#chat .swipe_left_block,#form_sheld,#send_form';
@@ -552,8 +593,8 @@ function nativeUnavailable(id,reason){
 function focusFloor(id){try{focusNative(id);checkHidden(id);if(fallbackNode)return false;
  for(const i of selectedIds(id))for(const b of outerBodies(native(i)))foldHeader(b,i);
  jumpRoute='native';return true;}catch(err){nativeIssue=err?.message||String(err);focusFallback(id);jumpRoute='native-unavailable';return false;}}
-function exit(){exceptionFloors.clear();clearTimeout(verifyTimer);verifyTimer=null;session++;reading=false;busy=false;applyNight();clearTimeout(duplicateTimer);restoreAll();removeTemporary();$$('#chat .stsd-selected').forEach(n=>n.classList.remove('stsd-selected'));closeDrawer();dock.hidden=true;turnbar.hidden=true;positionLaunch();layerOff();const ch=$('#chat');if(ch)ch.scrollTop=previousScroll;report('已退出阅读模式');}
-async function start(){if(reading){openDrawer();return;}if(busy){report('正在打开阅读器');return;}try{sync();if(!rows.length)throw Error('请先打开有消息的聊天');if(generating())throw Error('酒馆当前报告正在生成，请结束后重试');if(!$('#chat'))throw Error('未找到原生聊天容器');previousScroll=$('#chat').scrollTop;reading=true;session++;applyNight();launch.hidden=true;dock.hidden=false;turnbar.hidden=false;layerOn();report('正在准备阅读…');filter.value=rows.some(included)?'chars':'all';search.value='';let target=rows[active]&&included(rows[active])?rows[active]:null;if(!target){const a=chapters();target=[...a].reverse().find(r=>native(r.id))||a[a.length-1];}if(!target){filter.value='all';target=rows[0];}layout();render();await jump(target.id);}catch(err){if(reading)exit();fail(err);}}
+function exit(){exceptionFloors.clear();clearTimeout(verifyTimer);verifyTimer=null;session++;reading=false;busy=false;applyNight();clearTimeout(duplicateTimer);restoreAll();removeTemporary();$$('#chat .stsd-selected').forEach(n=>n.classList.remove('stsd-selected'));closeDrawer();dock.hidden=true;turnbar.hidden=true;layerOff();positionLaunch();const ch=$('#chat');if(ch)ch.scrollTop=previousScroll;report('已退出阅读模式');}
+async function start(){if(reading){openDrawer();return;}if(busy){report('正在打开阅读器');return;}try{sync();if(!rows.length)throw Error('请先打开有消息的聊天');if(generating())throw Error('酒馆当前报告正在生成，请结束后重试');if(!$('#chat'))throw Error('未找到原生聊天容器');previousScroll=$('#chat').scrollTop;reading=true;session++;applyNight();hideLaunch();dock.hidden=false;turnbar.hidden=false;layerOn();report('正在准备阅读…');filter.value=rows.some(included)?'chars':'all';search.value='';let target=rows[active]&&included(rows[active])?rows[active]:null;if(!target){const a=chapters();target=[...a].reverse().find(r=>native(r.id))||a[a.length-1];}if(!target){filter.value='all';target=rows[0];}layout();render();await jump(target.id);}catch(err){if(reading)exit();fail(err);}}
 async function jump(id){
  if(!reading)return;if(busy){report('正在加载楼层，请稍候，或退出阅读。');return;}
  clearTimeout(verifyTimer);verifyTimer=null;sync();if(!Number.isInteger(id)||!rows[id]){report('楼层不存在（从 0 开始）');return;}
@@ -626,7 +667,7 @@ function buildUI(){
  sub.append(numberMode,floor,btn('跳转',()=>jumpNumber()),mark);
  const tools=e('div','tools');nativeModeButton=btn('原生阅读 / 重试',()=>selectRenderMode(false));nativeModeButton.title='保留原生美化并恢复原生阅读；再次点击可重试';staticModeButton=btn('纯文字备用阅读',()=>selectRenderMode(true));staticModeButton.title='不保留动态 HTML 小剧场；翻章及重新打开阅读器时记住此选择';tools.append(nativeModeButton,staticModeButton);updateRenderMode();
  count=e('div','meta count');drawerStatus=e('div','drawerstatus');drawerStatus.setAttribute('aria-live','polite');list=e('div','list');pager=e('span','meta');const footer=e('div','row space footer');backPage=btn('上一页',()=>{page--;render();list.scrollTop=0;});forwardPage=btn('下一页',()=>{page++;render();list.scrollTop=0;});footer.append(backPage,pager,forwardPage);const config=e('details','options');config.append(e('summary','','阅读器设置'));settingsPanel(config,modeRow,tools);
- drawer.append(head,filters,sub,config,count,drawerStatus,list,footer);positionLaunch();root.append(e('style','',optionsCSS));root.append(e('style','',nightCss),launch,dock,turnbar,drawer);applyNight();
+ drawer.append(head,filters,sub,config,count,drawerStatus,list,footer);root.append(e('style','',optionsCSS));root.append(e('style','',nightCss),launch,dock,turnbar,drawer);applyNight();positionLaunch();
  // Keep reading padding correct if status or mobile viewport changes the bar height.
  if(typeof ResizeObserver==='function'){const ro=new ResizeObserver(()=>{if(reading&&fallbackId<0)try{layout();}catch{}});ro.observe(dock);ro.observe(turnbar);}
 }
@@ -662,9 +703,50 @@ async function updateOnlyThisPlugin(button, updateStatus, reloadButton){
  }catch(err){console.error('[Story Directory] Single update failed',err);updateStatus.textContent='更新未确认：'+(err?.message||String(err))+'。请检查 Termux/GitHub 网络、权限或服务端日志；未请求更新其他扩展。';}
  finally{selfUpdating=false;button.disabled=selfUpdatePendingReload;button.textContent=selfUpdatePendingReload?'等待刷新':'🔄 仅更新此插件';}
 }
-function entrances(){const settings=$('#extensions_settings2')||$('#extensions_settings');if(settings&&!$('#stsd-settings-host')){settingsRoot=shadowHost('stsd-settings-host',settings);const box=e('div','settings');settingStatus=e('span','status',lastStatus);const updateStatus=e('div','status');updateStatus.setAttribute('role','status');updateStatus.setAttribute('aria-live','polite');const reloadButton=btn('刷新酒馆以应用更新',()=>{if(reading||generating()){updateStatus.textContent='请先退出阅读或结束生成，再刷新。';return;}if(globalThis.confirm('刷新酒馆？请先保存未完成的编辑或输入。'))location.reload();});reloadButton.hidden=true;const updateButton=btn('🔄 仅更新此插件',()=>updateOnlyThisPlugin(updateButton,updateStatus,reloadButton));box.append(e('strong','',`剧情阅读器 · 测试版 v${VERSION}`),btn('📖 进入小说阅读模式',start),settingStatus);const jumpSettings=btn('进入阅读设置',async()=>{await start();if(reading){openDrawer();root.querySelector('.drawer details').open=true;}});
+function syncSkin(){
+ const panel=settingsRoot?.host.parentElement;
+ const dark=themeDark();
+ root.host.toggleAttribute('data-launch-dark',dark);
+ if(!panel)return;
+ const st=getComputedStyle(panel),box=settingsRoot.querySelector('.settings');
+ if(!box)return;
+ const ink=st.color||getComputedStyle(document.body).color;
+ const rgb=ink.match(/[0-9.]+/g);
+ const lightInk=rgb&&Number(rgb[0])*.3+Number(rgb[1])*.6+Number(rgb[2])*.1>145;
+ box.style.setProperty('--fg',ink||'inherit');
+ box.style.setProperty('--muted','var(--fg)');
+ box.style.setProperty('--bg','transparent');
+ box.style.setProperty('--line',lightInk?'#ffffff33':'#00000033');
+ box.style.setProperty('--accent','var(--fg)');
+ box.style.colorScheme=lightInk?'dark':'light';
+ box.style.fontFamily=st.fontFamily||'inherit';
+ box.style.fontSize=st.fontSize||'inherit';
+}
+const skinCSS=`.settings{padding:0;border:none;background:transparent;display:block;color:var(--fg)}
+.settings>summary{padding:10px 2px;cursor:pointer;font-weight:600;list-style:none}
+.settings>summary::-webkit-details-marker{display:none}
+.settings>summary:after{content:'⌄';float:right}
+.settings[open]>summary:after{content:'⌃'}
+.settings .options{margin:0;border:0;border-top:1px solid var(--line);border-radius:0;padding:0 4px}
+.settings button,.settings select{color:inherit;background:transparent;border:1px solid var(--line);min-height:38px}
+.settings option{background:Canvas;color:CanvasText}
+.settings .status{display:block;padding:5px 0;opacity:.8}
+.settings .option input{min-height:20px}
+`;
+function entrances(){const settings=$('#extensions_settings2')||$('#extensions_settings');if(settings&&!$('#stsd-settings-host')){settingsRoot=shadowHost('stsd-settings-host',settings);const box=e('details','settings');settingStatus=e('span','status',lastStatus);const updateStatus=e('div','status');updateStatus.setAttribute('role','status');updateStatus.setAttribute('aria-live','polite');const reloadButton=btn('刷新酒馆以应用更新',()=>{if(reading||generating()){updateStatus.textContent='请先退出阅读或结束生成，再刷新。';return;}if(globalThis.confirm('刷新酒馆？请先保存未完成的编辑或输入。'))location.reload();});reloadButton.hidden=true;const updateButton=btn('🔄 仅更新此插件',()=>updateOnlyThisPlugin(updateButton,updateStatus,reloadButton));box.append(e('summary','',`剧情阅读器 · 测试版 v${VERSION}`),btn('📖 进入小说阅读模式',start),settingStatus);const jumpSettings=btn('进入阅读设置',async()=>{await start();if(reading){openDrawer();root.querySelector('.drawer details').open=true;}});
  const config=e('div');const dummy=e('div');settingsPanel(config,jumpSettings,dummy,[updateButton,updateStatus,reloadButton]);
- box.append(config);settingsRoot.append(e('style','',optionsCSS),box);}const menu=$('#extensionsMenu');if(menu&&!$('#stsd-menu-host')){menuRoot=shadowHost('stsd-menu-host',menu);const m=e('div','menu');m.append(btn('📖 小说阅读 / Story Directory',start));menuRoot.append(m);}}
+ box.append(config);settingsRoot.append(e('style','',optionsCSS+skinCSS),box);syncSkin();}
+ const menu=$('#extensionsMenu');
+ if(menu&&!$('#stsd-menu-host')){
+  const item=e('div','list-group-item flex-container flexGap5 interactable');
+  item.id='stsd-menu-host';item.tabIndex=0;item.setAttribute('role','button');
+  const icon=e('i','fa-solid fa-book-open extensionsMenuExtensionButton');icon.setAttribute('aria-hidden','true');
+  item.append(icon,e('span','','小说阅读'));
+  item.addEventListener('click',()=>start());
+  item.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();item.click();}});
+  menu.append(item);
+ }
+}
 function bind(){const c=context();if(!c?.eventSource?.on||bound===c.eventSource)return;bound=c.eventSource;const events=c.eventTypes||c.event_types||{};for(const n of ['CHAT_CHANGED','MESSAGE_DELETED','MESSAGE_EDITED','MESSAGE_SWIPED','MESSAGE_RECEIVED','MESSAGE_SENT','MORE_MESSAGES_LOADED'])if(events[n])bound.on(events[n],()=>{if(n==='CHAT_CHANGED'||n==='MESSAGE_DELETED'){if(reading)exit();cached=[];key='';if(n==='MESSAGE_DELETED'){marks.clear();active=-1;}}else if(reading&&!busy){clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>{try{sync();if(rows[active]){if(fallbackId!==active){const ns=selectedIds().map(native);if(ns.every(Boolean)&&ns.some(n=>!n.classList.contains('stsd-selected')))focusNative(active);else scheduleDuplicateCheck();}render();}}catch(err){exit();fail(err);}},100);}});}
 function observe(){const ch=$('#chat');if(ch!==observedChat){chatObserver?.disconnect();observedChat=ch;if(ch){chatObserver=new MutationObserver(records=>{
  if(!reading||busy||fallbackId===active)return;
@@ -673,7 +755,7 @@ function observe(){const ch=$('#chat');if(ch!==observedChat){chatObserver?.disco
  else if(records.some(r=>{const node=r.target.nodeType===Node.ELEMENT_NODE?r.target:r.target.parentElement;return node?.closest('.stsd-selected');}))scheduleDuplicateCheck();
  });chatObserver.observe(ch,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:["open","class","style","hidden"]});}}}
 
-function boot(){try{if(!document.body)return;if(!root&&document.getElementById('stsd-root'))return;if(!root)buildUI();entrances();bind();observe();if(reading){ensureLayer();if(prefs.auto)applyNight();}if(reading&&generating()){exit();report('检测到酒馆生成，已退出阅读');}}catch(err){fail(err);}}
+function boot(){try{if(!document.body)return;if(!root&&document.getElementById('stsd-root'))return;if(!root)buildUI();entrances();if(!reading){positionLaunch();syncSkin();}bind();observe();if(reading){ensureLayer();if(prefs.auto)applyNight();}if(reading&&generating()){exit();report('检测到酒馆生成，已退出阅读');}}catch(err){fail(err);}}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot,{once:true});else boot();
 setInterval(boot,1000);
 document.addEventListener('keydown',ev=>{if(reading&&ev.key==='Escape'){ev.preventDefault();if(!drawer.hidden)closeDrawer();else exit();}},true);
