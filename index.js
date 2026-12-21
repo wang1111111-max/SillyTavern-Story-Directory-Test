@@ -1,4 +1,4 @@
-// Story Directory 1.7.6 — isolated reader controls, native message rendering.
+// Story Directory 1.7.7 — isolated reader controls, native message rendering.
 (()=>{
 // Story Directory 1.2.1 — bundled parser, no secondary module request.
 // Read-only parser: no HTML execution, no chat writes.
@@ -41,7 +41,7 @@ function matches(row,q,filter,marks) {
   return `${row.scene} ${row.title} ${row.preview}`.toLowerCase().includes(query) || row.searchable.includes(query);
 }
 
-const VERSION='1.7.6', NS='st-story-dir-test';
+const VERSION='1.7.7', NS='st-story-dir-test';
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
 const context=()=>globalThis.SillyTavern?.getContext?.();
 const chatKey=c=>JSON.stringify([c?.characterId??null,c?.groupId??null,c?.chatId??null]);
@@ -530,15 +530,16 @@ function setAppearance(value){
  if(reading&&prefs.auto)document.querySelectorAll('#chat .stsd-selected').forEach(fixInk);
 }
 function syncDirectory(){
+ if(ownTheme&&(prefs.auto||!reading)){ownTheme.remove();ownTheme=null;}
  if(!drawer)return;
  const header=$('#stsd-settings-host .inline-drawer-header')||$('#extensions_settings .inline-drawer-header');
  const sample=$('#chat .stsd-selected .mes_text')||$('#chat .mes_text')||$('#chat')||document.body;
  const st=getComputedStyle(sample),hs=getComputedStyle(header||document.body);
  const color=a=>'rgb('+a.join(',')+')';
  const mix=(a,b,t)=>a.map((v,i)=>Math.round(v+(b[i]-v)*t));
- if(ownTheme&&(prefs.auto||!reading)){ownTheme.remove();ownTheme=null;}
  const surface=prefs.auto?backdrop(sample):null;
- const dark=surface?light(surface)<.28:nightMode;
+ const dark=prefs.auto?(surface?light(surface)<.28:themeDark()):nightMode;
+ root.host.toggleAttribute("data-stsd-night",dark);
  const bg=surface&&Math.max(...surface)-Math.min(...surface)<65?surface:dark?[29,32,36]:[250,249,245];
  const neutral=dark?[235,237,239]:[33,42,47];
  const ink=prefs.auto&&rgbOf(st.color);
@@ -571,7 +572,7 @@ function syncDirectory(){
 function applyNight(){
  if(!root||!nightToggle)return;
  syncDirectory();
- root.host.toggleAttribute('data-stsd-night',prefs.auto?themeDark():nightMode);
+
  const value=prefs.auto?'auto':nightMode?'night':'day';
  for(const panel of [root,settingsRoot])for(const control of panel?.querySelectorAll('[data-appearance]')||[])control.value=value;
  nightToggle.hidden=prefs.auto;
