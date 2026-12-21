@@ -1,0 +1,14 @@
+{
+  "display_name": "Story Directory Test / 剧情阅读器测试版",
+  "loading_order": 99,
+  "requires": [],
+  "optional": [],
+  "js": "index.js",
+  "css": "style.css",
+  "author": "Story Directory",
+  "version": "1.7.1",
+  "minimum_client_version": "1.13.0",
+  "auto_update": false,
+  "homePage": "https://github.com/wang1111111-max/SillyTavern-Story-Directory-Test",
+  "dependencies": []
+}

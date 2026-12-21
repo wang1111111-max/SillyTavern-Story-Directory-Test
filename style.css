@@ -1,0 +1,2 @@
+/* Isolated navigation UI lives in Shadow DOM. Native colors are never overridden. */
+#stsd-root::backdrop { background: transparent !important; pointer-events: none !important; }

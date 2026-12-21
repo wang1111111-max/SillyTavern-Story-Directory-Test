@@ -1,0 +1,681 @@
+// Story Directory 1.7.1 — isolated reader controls, native message rendering.
+(()=>{
+// Story Directory 1.2.1 — bundled parser, no secondary module request.
+// Read-only parser: no HTML execution, no chat writes.
+function stripThinking(raw) {
+  return String(raw ?? '').replace(/<thinking\b[^>]*>[\s\S]*?<\/thinking\s*>/gi, '').replace(/<!--[\s\S]*?-->/g, '');
+}
+function field(raw, tag) {
+  return new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)<\\/${tag}\\s*>`, 'i').exec(raw)?.[1] ?? '';
+}
+function clean(s) {
+  return s.replace(/<[^>]*>/g, '').replace(/&nbsp;/gi,' ').replace(/&amp;/gi,'&').replace(/\s+/g,' ').trim();
+}
+// Chapters are message roles, not title tags. System-marked character replies remain readable.
+function characterNames(c) {
+  const names = new Set(); const add=n=>{if(typeof n==='string'&&n.trim())names.add(n.trim());};
+  add(c?.name2); add(c?.characters?.[c?.characterId]?.name);
+  for(const m of c?.chat||[]) if(!m?.is_user && (!m?.is_system || m.gen_finished || m.extra?.model)) add(m.name);
+  return names;
+}
+function parseMessage(m, id, names=new Set()) {
+  const raw=String(m?.mes??''); const text=stripThinking(raw);
+  const isUser=Boolean(m?.is_user), isSystem=Boolean(m?.is_system);
+  const systemNotice=/^(system|narrator system|系统|sillytavern)$/i.test(String(m?.name??'').trim()) || ['comment','system','narrator'].includes(m?.extra?.type);
+  const isChar=!isUser && (!isSystem ? !systemNotice : Boolean(m?.gen_finished || m?.extra?.model || (!systemNotice && names.has(m?.name?.trim()))));
+  const body=field(text,'content') || text.replace(/<(?:Snapshot|Todo|RandomTheater|Theater|suggestion|Slate|seeds|status|summary)\b[^>]*>[\s\S]*?<\/(?:Snapshot|Todo|RandomTheater|Theater|suggestion|Slate|seeds|status|summary)\s*>/gi,'');
+  const explicit=clean(field(text,'Scene_Title')||field(text,'Chapter_Title')||field(text,'Title')||field(text,'标题')).slice(0,100);
+  const lines=body.slice(0,4000).split(/\r?\n/).map(l=>l.trim()).filter(Boolean).slice(0,12);
+  const heading=lines.find(l=>l.length<=100&&(/^(?:#{1,6}\s+|第[零〇一二三四五六七八九十百千万两\d]+[章节幕回卷]|(?:chapter|scene|part|episode)\s+(?:\d+|[ivxlcdm]+)\b|\*\*[^*]+\*\*$)/i.test(l)));
+  const title=explicit||clean((heading||'').replace(/^#{1,6}\s+/,'').replace(/^\*\*(.*?)\*\*$/,'$1'))||'';
+  const preview=clean(body).slice(0,100);
+  const theater=/<(?:RandomTheater|Theater|SideStory)\b|<小剧场[\s>]/i.test(text);
+  return {id,title:title||preview.slice(0,36)||(isUser?'用户消息':isChar?'角色回复':'系统消息'),isChar,isUser,isSystem,systemNotice,theater,preview,searchable:clean(text).toLowerCase(),scene:'',chapter:0};
+}
+function buildIndex(chat) {const names=characterNames({chat});let number=0;return chat.map((m,i)=>{const r=parseMessage(m,i,names);if(r.isChar||r.isSystem)r.chapter=++number;return r;});}
+function matches(row,q,filter,marks) {
+  if (filter==='chars' && !included(row) || filter==='theater' && !row.theater || filter==='marks' && !marks.has(row.id)) return false;
+  const query=q.trim().toLowerCase();
+  if (!query) return true;
+  if (/^#\d+$/.test(query)) return row.id===Number(query.slice(1));
+  return `${row.scene} ${row.title} ${row.preview}`.toLowerCase().includes(query) || row.searchable.includes(query);
+}
+
+const VERSION='1.7.1', NS='st-story-dir-test';
+const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
+const context=()=>globalThis.SillyTavern?.getContext?.();
+const chatKey=c=>JSON.stringify([c?.characterId??null,c?.groupId??null,c?.chatId??null]);
+const delay=ms=>new Promise(r=>setTimeout(r,ms));
+const css=`:host{color-scheme:light dark;--bg:#222630;--fg:#f4f5f7;--line:#5b6372;--muted:#b4bdcc;--accent:#9dc4ff;font:14px/1.5 system-ui,sans-serif;color:var(--fg);direction:ltr;writing-mode:horizontal-tb;text-align:left;letter-spacing:normal}*{box-sizing:border-box} [hidden]{display:none!important} button,input,select,textarea{font:inherit;color:inherit;writing-mode:horizontal-tb;letter-spacing:normal;min-width:0;max-width:100%;margin:0;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:8px 12px;min-height:44px;touch-action:manipulation}button{cursor:pointer;white-space:normal;overflow-wrap:anywhere}button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.surface{background:var(--bg);color:var(--fg);border:1px solid var(--line);box-shadow:0 6px 28px #0005;border-radius:12px;pointer-events:auto}.launch{position:absolute;right:12px;bottom:calc(86px + env(safe-area-inset-bottom,0px));min-width:110px}.dock{position:absolute;left:50%;transform:translateX(-50%);top:calc(6px + env(safe-area-inset-top,0px));width:min(760px,calc(100% - 12px));padding:9px;display:grid;gap:6px}.row{display:flex;gap:6px;align-items:center;min-width:0}.row>*{min-width:0}.current{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:650}.nav{display:grid;grid-template-columns:1fr minmax(64px,.8fr) 1fr;gap:6px}.nav button{white-space:nowrap;overflow-wrap:normal;padding-inline:4px}.dock{z-index:3}.drawer{z-index:4!important}.dock .row button{flex-shrink:0;white-space:nowrap}.status{font-size:12px;color:var(--muted);overflow-wrap:anywhere;max-height:64px;overflow:auto}.drawer{position:absolute;inset:calc(8px + env(safe-area-inset-top,0px)) max(6px,calc((100% - 700px)/2)) calc(8px + env(safe-area-inset-bottom,0px));padding:12px;display:flex;flex-direction:column;gap:8px;z-index:2;overflow:hidden}.list{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;display:grid;align-content:start;gap:6px}.item{text-align:left;display:grid;gap:3px;width:100%;min-height:64px}.item[aria-current=true]{border-color:var(--accent);background:#35445d}.meta,.preview{color:var(--muted);font-size:12px;overflow-wrap:anywhere}.preview{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.grow{flex:1;min-width:0}.space{justify-content:space-between}.floor{width:88px}.settings{display:grid;gap:8px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--fg)}.settings button{width:100%}.settings strong{overflow-wrap:anywhere}.menu button{width:100%;text-align:left}@media(prefers-color-scheme:light){:host{--bg:#f9fafc;--fg:#202631;--line:#a8b0bd;--muted:#505b6c;--accent:#2159a6}.item[aria-current=true]{background:#e1ebfc}}@media(max-width:480px){.row{gap:4px}.dock{padding:7px}.dock button{padding:6px 8px}.drawer{padding:8px}.floor{width:72px}input,select{font-size:16px}} .drawer{display:flex;flex-direction:column;gap:8px;min-height:0;max-height:none;overflow:hidden;pointer-events:auto}.drawer>*{flex-shrink:0}.drawer .list{flex:1 1 0;min-height:0;display:flex;flex-direction:column;align-items:stretch;gap:6px;overflow-y:auto;overflow-x:hidden;touch-action:pan-y;overscroll-behavior:contain;padding:2px 1px 6px}.drawer .item{flex:0 0 auto;display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:4px;height:auto;min-height:60px;max-height:none;line-height:1.35;text-align:left;overflow:hidden;padding:10px 12px;pointer-events:auto;touch-action:pan-y}.item strong,.item .meta{display:block;flex:none;min-width:0;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.item strong{font-size:15px;font-weight:650}.item .meta{font-size:11px}.drawer .head{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:5px}.head strong{font-size:15px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.head button{white-space:nowrap;padding-inline:8px}.drawer .filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(90px,auto);gap:6px}.filters input,.filters select{width:100%;min-width:0}.drawer .jumpbar{display:grid;grid-template-columns:minmax(64px,1fr) auto auto;gap:5px}.jumpbar .floor{width:100%}.jumpbar button{white-space:nowrap;padding-inline:9px}.drawer .drawerstatus{font-size:12px;line-height:1.35;overflow-wrap:anywhere;color:var(--muted);max-height:4em;overflow:auto}.drawer .drawerstatus:empty{display:none}.drawer .footer button{white-space:nowrap}.drawer .footer span{flex:1;text-align:center}.drawer button:disabled{opacity:.5}.drawer .count{line-height:1.35;font-size:12px}.drawer .item:active{border-color:var(--accent)}@media(max-width:360px){.drawer{padding:6px;gap:5px}.drawer button{padding-inline:6px}.head strong{font-size:14px}.drawer .filters{grid-template-columns:minmax(0,1fr) 100px}.drawer .item{min-height:56px;padding:8px}.drawer .jumpbar{gap:3px}}
+/* Compact top header; independent bottom page controls. */
+.dock{padding:5px 7px;display:flex;align-items:center;gap:6px;top:calc(4px + env(safe-area-inset-top,0px))}.dock .current{font-size:12px;line-height:1.3}.dock button{flex:0 0 auto;min-height:40px;padding:5px 9px;white-space:nowrap;font-size:13px}.turnbar{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(4px + env(safe-area-inset-bottom,0px));width:min(760px,calc(100% - 12px));padding:5px 7px;display:grid;gap:4px;z-index:3}.turnbar .turns{display:grid;grid-template-columns:1fr 1fr;gap:8px}.turnbar button{white-space:nowrap;min-height:44px;padding:7px}.turnbar .status{font-size:11px;line-height:1.3;max-height:2.6em;text-align:center}.turnbar .status:empty{display:none}.drawer .tools{display:flex;justify-content:flex-end;gap:6px}.drawer .tools button{min-height:36px;font-size:12px}.drawer .drawerstatus{max-height:3em}.drawer .count{margin:0}@media(max-width:360px){.dock{gap:4px;padding:4px}.dock button{padding:4px 6px;font-size:12px}.dock .current{font-size:11px}.turnbar{padding:4px}}`;
+// Night reading is presentation only: never touch native message/iframe styles.
+const nightCss=`:is(.dock,.turnbar,.drawer,#stsd-fallback-message){--bg:#f9fafc;--fg:#202631;--line:#a8b0bd;--muted:#505b6c;--accent:#2159a6;color-scheme:light}.drawer .item[aria-current=true]{background:#e1ebfc}:host([data-stsd-night]) :is(.dock,.turnbar,.drawer,#stsd-fallback-message){--bg:#171b22;--fg:#e7e9ed;--line:#454d59;--muted:#aab3c1;--accent:#a3c6f5;color-scheme:dark}:host([data-stsd-night]) .item[aria-current=true]{background:#28384d}.drawer .tools{flex-wrap:wrap}.drawer .tools button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}.dock .night-toggle{min-width:40px;padding-inline:6px;font-size:17px;line-height:1;white-space:nowrap}.dock .night-toggle[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}@media(max-width:360px){.dock .night-toggle{min-width:34px;font-size:16px;padding-inline:4px}}`;
+let nightMode=false,nightToggle;
+try{nightMode=localStorage.getItem(NS+':night-mode')==='1';}catch{}
+const prefs={ghost:true,headers:true,hide:true,users:false,font:0,side:'right',offset:86,float:true,retry:true,dedupe:true,auto:true};
+try{
+ const saved=JSON.parse(localStorage.getItem(NS+':prefs')||'{}');
+ for(const k of Object.keys(prefs))if(typeof saved[k]===typeof prefs[k])prefs[k]=saved[k];
+ if(!('auto' in saved)&&localStorage.getItem(NS+':night-mode')!==null)prefs.auto=false;
+}catch{}
+const darkMedia=globalThis.matchMedia?.('(prefers-color-scheme: dark)');
+function persist(){try{localStorage.setItem(NS+':prefs',JSON.stringify(prefs));}catch{}}
+function positionLaunch(){
+ launch.hidden=reading||!prefs.float;
+ launch.style.left=prefs.side==='left'?'12px':'auto';
+ launch.style.right=prefs.side==='left'?'auto':'12px';
+ launch.style.bottom='min(calc('+prefs.offset+'px + env(safe-area-inset-bottom,0px)), 80dvh)';
+}
+function included(r){
+ return r.isSystem?(prefs.hide):r.isChar||(prefs.users&&r.isUser);
+}
+function navigable(r){return included(r)&&!(pairMode&&charByUser.has(r.id));}
+function settingsPanel(box,modeRow,tools,updates=[]){
+ const group=title=>{const d=e('details','options');d.append(e('summary','',title));box.append(d);return d};
+ const field=(parent,label,key,choices)=>{
+   const row=e('label','option',label),input=e(choices?'select':'input');
+   if(choices){for(const [v,t] of choices){const o=e('option','',t);o.value=v;input.append(o);}input.value=prefs[key];}
+   else{input.type='checkbox';input.checked=prefs[key];}
+   input.dataset.pref=key;
+   input.onchange=()=>{
+    prefs[key]=choices?(typeof prefs[key]==='number'?Number(input.value):input.value):input.checked;
+    persist();positionLaunch();applyNight();
+    for(const panel of [root,settingsRoot])for(const other of panel?.querySelectorAll('[data-pref='+key+']')||[]){if(choices)other.value=prefs[key];else other.checked=prefs[key];}
+    if(reading&&!busy){sync();render();if(['font','dedupe','headers','ghost'].includes(key))jump(active);}
+   };row.append(input);parent.append(row);
+ };
+ const read=group('阅读设置');read.append(modeRow,tools);
+ const floors=group('楼层显示');field(floors,'显示 Hide 楼层','hide');
+ floors.append(e('p','meta','仅在阅读器中显示，不修改酒馆原始隐藏状态。'));
+ field(floors,'阅读时隐藏幽灵图标','ghost');field(floors,'显示普通用户楼层','users');
+ const look=group('外观设置');field(look,'跟随酒馆美化（优先于系统）','auto');
+ field(look,'正文字号','font',[[0,'跟随主题'],...[14,16,18,20,22,24,28].map(n=>[n,n+' px'])]);
+ const opt=group('阅读优化');field(opt,'折叠跨章重复声明','headers');field(opt,'隐藏同楼重复内容','dedupe');field(opt,'加载失败自动重试一次','retry');
+ const adv=group('高级设置');field(adv,'显示悬浮入口','float');
+ field(adv,'悬浮位置','side',[['left','左侧'],['right','右侧']]);
+ field(adv,'距底部','offset',[36,86,160,240,320].map(n=>[n,n+' px']));
+ adv.append(...updates);
+}
+const optionsCSS=`.drawer .jumpbar{grid-template-columns:auto minmax(42px,1fr) auto auto;gap:4px}
+.jumpbar select,.jumpbar input{padding-inline:5px}
+.drawer .item strong{font-family:var(--story-font,system-ui);font-size:clamp(14px,var(--story-size,16px),22px)}
+.options{border:1px solid var(--line);border-radius:9px;margin:5px 0;padding:0 10px;background:var(--bg);color:var(--fg)}
+.options summary{cursor:pointer;font-weight:600;padding:10px 0}
+.option{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 0;min-height:36px}
+.option input{width:19px;height:19px;accent-color:var(--accent)}
+.options .tools{display:flex;flex-wrap:wrap;margin:8px 0}
+.drawer .options{max-height:32dvh;overflow:auto;flex-shrink:1}
+.drawer .list{min-height:64px}
+.drawer{overflow-y:auto}
+@media(max-height:540px){.drawer .list{min-height:140px}}
+`;
+// Check source coverage independently of the native renderer's success signal.
+function sourceText(m){return String(m?.mes||m?.extra?.display_text||'');}
+function comparable(s){return s.normalize('NFKC').replace(/[\s\p{P}\p{S}]/gu,'');}
+function storyText(m){
+ const s=stripThinking(sourceText(m));
+ return s.replace(/<(script|style|RandomTheater|Theater|小剧场)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,'')
+ .replace(/```html[\s\S]*?```/gi,'').replace(/<[^>]+>/g,'');
+}
+function completeBody(n,m){
+ const wanted=comparable(storyText(m));
+ if(!wanted)return [...n.querySelectorAll('.mes_text iframe,.mes_text canvas,.mes_text video,.mes_text img')].some(visibleBox);
+ return outerBodies(n).some(body=>{
+   for(let p=body;p;p=p.parentElement){
+     const st=getComputedStyle(p);
+     if(st.display==='none'||st.visibility==='hidden'||st.opacity==='0'||st.contentVisibility==='hidden'||p.hidden||p.matches('details:not([open])')||
+       (['clip','hidden'].includes(st.overflowY)&&p.scrollHeight>p.clientHeight+1))return false;
+     if(p===n)break;
+   }
+   if(!body.getClientRects().length)return false;
+   for(const el of [body,...body.querySelectorAll('*')]){
+     const st=getComputedStyle(el);
+     if((el.matches('details:not([open]),[hidden]')||st.opacity==='0'||st.contentVisibility==='hidden')&&comparable(el.textContent).includes(wanted))return false;
+     if(st.webkitLineClamp&&st.webkitLineClamp!=='none'||(['hidden','clip'].includes(st.overflowY)&&el.scrollHeight>el.clientHeight+1))return false;
+   }
+   return comparable(body.innerText||'').includes(wanted);
+ });
+}
+let verifyTimer;
+const supplements=new Map();
+function clearSupplements(){
+ for(const el of supplements.values())el.remove();
+ supplements.clear();
+}
+function checkHidden(id){
+ const ids=selectedIds(id);
+ if(ids.some(i=>!rows[i]?.isSystem&&wrongBody(native(i),i))){
+    focusFallback(id);report('已切到目标楼层的只读全文');return;
+ }
+ const c=context();
+ for(const i of ids){
+   if(!rows[i]?.isSystem)continue;
+   const n=native(i),m=c.chat[i];
+   if(n&&(completeBody(n,m)||n.querySelector('.stsd-expand'))){
+     supplements.get(i)?.remove();supplements.delete(i);continue;
+   }
+   // Keep live frames in place. The extra prose is outside .mes and has no message ID.
+   const prose=storyText(m).trim();
+   if(n&&prose&&n.parentElement===$('#chat')&&[...n.querySelectorAll('iframe,video,canvas')].some(visibleBox)){
+     if(!supplements.get(i)?.isConnected){
+       const el=e('article','stsd-prose-copy');
+       el.style.cssText='display:block!important;flex:none;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;line-height:1.8';
+       if(prefs.font)el.style.fontSize=prefs.font+'px';
+       el.attachShadow({mode:'open'}).append(document.createTextNode(prose));
+       supplements.set(i,el);n.before(el);
+     }
+     continue;
+   }
+   clearSupplements();focusFallback(id);report('Hide · 已展开只读全文，可重试原生阅读');return;
+ }
+}
+function scheduleVerification(){
+ if(verifyTimer)return;
+ const token=session,id=active;
+ if(!reading||fallbackNode||staticReading)return;
+ verifyTimer=setTimeout(()=>{verifyTimer=null;
+  if(reading&&session===token&&!busy&&active===id&&!fallbackNode&&key===chatKey(context()))checkHidden(id);
+ },180);
+}
+
+darkMedia?.addEventListener?.('change',()=>applyNight());
+// Read computed colors from the chat before falling back to system preferences.
+function themeDark(){
+ for(const el of [$('#chat .stsd-selected .mes_text'),$('#chat .stsd-selected'),$('#chat'),$('#sheld'),document.body,document.documentElement]){
+  if(!el)continue;
+  const style=getComputedStyle(el);
+  for(const color of [style.backgroundColor,style.getPropertyValue('--SmartThemeBlurTintColor')]){
+   if(!/^rgba?\(/i.test(color.trim()))continue;
+   const [r,g,b,a=1]=color.match(/[\d.]+/g).map(Number);
+   if(a>=.4)return .2126*r+.7152*g+.0722*b<145;
+  }
+ }
+ return !!darkMedia?.matches;
+}
+function jumpNumber(){
+ const value=floor.value===''?NaN:Number(floor.value);
+ if(numberMode.value==='chapter'){
+  const target=chapters().find(r=>r.chapter===value);
+  if(!target||value<1){report('章节不存在，请检查章号');return;}
+  return jump(target.id);
+ }
+ return jump(value);
+}
+let numberMode;
+function wrongBody(n,i){
+ if(!n)return true;
+ const m=context()?.chat?.[i];
+ if(!m)return true;
+ if(n.querySelector('.stsd-expand'))return false;
+ if(!readableNative(n))return true;
+ if([...n.querySelectorAll('iframe,canvas,video')].some(visibleBox))return false;
+ const expected=comparable(storyText(m));
+ const actual=comparable(outerBodies(n).map(b=>b.innerText||'').join(''));
+ if(!expected)return !readableNative(n);
+ if(!actual)return !n.querySelector('.mes_text img');
+ // Accept decorated output when the story portion is present.
+ const body=field(sourceText(m),'content');
+ if(body&&actual.includes(comparable(clean(body)))&&comparable(clean(body)))return false;
+ return !actual.includes(expected);
+}
+const folded=new Map();
+const exceptionFloors=new Set();
+let repeated=new Set(),repeatSource='';
+function repeatedHeaders(chat){
+ if(!prefs.headers)return;
+ const candidates=chat.map(m=>m.is_user?'':stripThinking(String(m.mes||'')).trim().split(/\n/)[0].trim().slice(0,3000));
+ const sig=JSON.stringify(candidates);
+ if(repeatSource===sig)return;
+ repeatSource=sig;const counts=new Map();
+ for(const line of candidates){
+  const t=clean(line);
+  if(t.length>=24&&/(破限|免责声明|声明|jailbreak|disclaimer|限制解除|无限制|创作须知|虚构声明|不受限制)/i.test(t))counts.set(t,(counts.get(t)||0)+1);
+ }
+ repeated=new Set([...counts].filter(([,v])=>v>=2).map(([k])=>k));
+}
+function clearHeaders(){
+ for(const [b,el] of folded){b.remove();restore(el);}
+ folded.clear();
+}
+function foldHeader(body,i,raw=false){
+ if(!prefs.headers||exceptionFloors.has(i)||!repeated.size)return;
+ const p=body.firstElementChild;
+ if(p?.classList.contains('stsd-expand'))return;
+ let target=p;
+ if(raw&&!p){
+  const [line,...rest]=body.textContent.split('\n');
+  if(!rest.join('').trim()||!repeated.has(clean(line)))return;
+  target=e('span','',line+'\n');body.replaceChildren(target,document.createTextNode(rest.join('\n')));
+ }
+ if(!target||(!raw&&!target.matches('p,div,blockquote'))||target.querySelector('iframe,img,button,details,video,canvas,script')||
+    !repeated.has(target.textContent.trim())||body.textContent.trim()===target.textContent.trim())return;
+ const b=btn('展开重复声明',()=>{restore(target);b.remove();folded.delete(b);exceptionFloors.add(i);},'stsd-expand');
+ b.style.cssText='color:inherit;background:transparent;border:1px solid currentColor;border-radius:6px;padding:6px;cursor:pointer';
+ folded.set(b,target);override(target,{display:'none'});target.before(b);
+}
+
+function applyNight(){
+ if(prefs.auto)nightMode=themeDark();
+ if(!root||!nightToggle)return;
+ const enabled=nightMode;
+ const sample=$('#chat .stsd-selected .mes_text')||$('#chat .mes_text')||$('#chat');
+ if(sample){
+  const st=getComputedStyle(sample);
+  root.host.style.setProperty('--story-font',st.fontFamily||'system-ui');
+  root.host.style.setProperty('--story-size',prefs.font?prefs.font+'px':st.fontSize||'16px');
+ }
+ root.host.toggleAttribute('data-stsd-night',enabled);
+ // Night mode is scoped to plugin-owned controls and static panels only.
+ nightToggle.textContent=nightMode?'☀':'☾';
+ nightToggle.setAttribute('aria-pressed',String(nightMode));
+ nightToggle.setAttribute('aria-label',nightMode?'关闭夜间模式':'开启夜间模式');
+ nightToggle.title=nightMode?'关闭夜间模式':'开启夜间模式';
+}
+function toggleNight(){prefs.auto=false;persist();for(const panel of [root,settingsRoot])for(const n of panel?.querySelectorAll('[data-pref=auto]')||[])n.checked=false;nightMode=!nightMode;try{localStorage.setItem(NS+':night-mode',nightMode?'1':'0');}catch{}applyNight();}
+function e(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n;}
+function btn(text,fn,cls){const b=e('button',cls,text);b.type='button';b.addEventListener('click',ev=>{ev.preventDefault();ev.stopPropagation();Promise.resolve().then(fn).catch(fail);});return b;}
+function imp(n,p,v){n.style.setProperty(p,v,'important');}
+function shadowHost(id,container,floating=false){const h=e('div');h.id=id;imp(h,'all','initial');imp(h,'display','block');imp(h,'box-sizing','border-box');imp(h,'writing-mode','horizontal-tb');imp(h,'direction','ltr');imp(h,'font','14px/1.5 system-ui,sans-serif');imp(h,'width','100%');imp(h,'min-width','0');if(floating){for(const [p,v] of Object.entries({position:'fixed',inset:'0',width:'auto',height:'auto','max-width':'none','max-height':'none',margin:'0',padding:'0','z-index':'2147483647','pointer-events':'none',transform:'none',background:'transparent',border:'0',overflow:'visible',visibility:'visible',opacity:'1','clip-path':'none',filter:'none',isolation:'isolate','min-height':'0','max-inline-size':'none','max-block-size':'none'}))imp(h,p,v);}else{imp(h,'margin','8px 0');imp(h,'pointer-events','auto');}const root=h.attachShadow({mode:'open'});root.append(e('style','',css));container.append(h);return root;}
+let root,launch,dock,turnbar,drawer,current,status,prev,next,search,filter,floor,mark,list,count,pager,settingStatus,settingsRoot,menuRoot,drawerStatus,backPage,forwardPage;
+let layerMode='normal';
+function layerOn(){
+ const h=root.host;
+ if(typeof h.showPopover==='function'&&typeof h.hidePopover==='function'){
+   try{h.setAttribute('popover','manual');if(!h.matches(':popover-open'))h.showPopover();if(h.matches(':popover-open')){layerMode='top-layer';return;}}catch(err){console.warn('[Story Directory] popover fallback',err);}
+ }
+ h.removeAttribute('popover');if(h.parentNode!==document.documentElement||h!==document.documentElement.lastElementChild)document.documentElement.append(h);layerMode='fixed-fallback';
+}
+function layerOff(){const h=root?.host;if(!h)return;try{if(h.hasAttribute('popover')&&h.matches(':popover-open'))h.hidePopover();}catch{}h.removeAttribute('popover');if(h.parentNode!==document.body)document.body.append(h);layerMode='normal';}
+function ensureLayer(){if(!reading||!root)return;const h=root.host;if(layerMode==='top-layer'){try{if(h.matches(':popover-open'))return;}catch{}}else if(layerMode==='fixed-fallback'&&h.parentNode===document.documentElement&&h===document.documentElement.lastElementChild)return;layerOn();}
+
+let reading=false,busy=false,session=0,active=-1,rows=[],cached=[],key='',marks=new Set(),page=0,lastStatus='就绪 / Ready',previousScroll=0,bound,watch,chatObserver,observedChat,refreshTimer;
+const pageSize=40;
+let pairMode=false,modeSelect,pairByChar=new Map(),charByUser=new Map();
+// Explicit display preference is separate from role grouping and the palette.
+let staticReading=false,nativeModeButton,staticModeButton;
+try{staticReading=localStorage.getItem(NS+':static-reading')==='1';}catch{}
+function updateRenderMode(){
+ if(nativeModeButton){nativeModeButton.setAttribute('aria-pressed',String(!staticReading));nativeModeButton.disabled=busy;}
+ if(staticModeButton){staticModeButton.setAttribute('aria-pressed',String(staticReading));staticModeButton.disabled=busy;}
+}
+async function selectRenderMode(useStatic){
+ if(!reading||busy||!rows[active])return;
+ if(useStatic&&!staticReading&&!globalThis.confirm('纯文字备用阅读不运行动态 HTML / iframe 小剧场。后续章节将保持此模式，直到选择原生阅读。继续？'))return;
+ staticReading=useStatic;
+ try{localStorage.setItem(NS+':static-reading',useStatic?'1':'0');}catch{}
+ updateRenderMode();await jump(active);
+}
+try{pairMode=localStorage.getItem(NS+':pair-mode')==='1';}catch{}
+function buildPairs(){pairByChar=new Map();charByUser=new Map();let u=null;for(const r of rows){if(r.isSystem&&!prefs.hide){u=null;continue;}if(r.systemNotice&&!r.isChar&&!r.isUser){u=null;continue;}if(r.isUser)u=r.id;else if(r.isChar||r.isSystem){if(u!==null){pairByChar.set(r.id,u);charByUser.set(u,r.id);}u=null;}}}
+function canonical(id){return pairMode?(charByUser.get(id)??id):id;}
+function selectedIds(id=active){const c=canonical(id),u=pairMode?pairByChar.get(c):undefined;return u===undefined?[c]:[u,c];}
+async function setPairMode(){if(busy){modeSelect.value=pairMode?'pair':'char';return;}pairMode=modeSelect.value==='pair';try{localStorage.setItem(NS+':pair-mode',pairMode?'1':'0');}catch{}sync();if(reading&&rows[active])await jump(active);else render();}
+
+const changed=new Map();
+const revealed=new Set(), duplicateHidden=new Set(); let duplicateTimer; let fallbackNode=null, fallbackId=-1, fallbackMode='none', attemptedId=-1, jumpRoute='none', nativeIssue='none';
+function clearDuplicates(){for(const n of duplicateHidden)restore(n);duplicateHidden.clear();}
+function clearReveal(){clearHeaders();clearSupplements();clearDuplicates();for(const n of revealed)restore(n);revealed.clear();}
+function clearFallback(){if(fallbackNode){fallbackNode.remove();restore($('#chat'));}fallbackNode=null;fallbackId=-1;fallbackMode='none';}
+const expands={inset:['top','right','bottom','left'],margin:['margin-top','margin-right','margin-bottom','margin-left'],padding:['padding-top','padding-right','padding-bottom','padding-left'],flex:['flex-grow','flex-shrink','flex-basis']};
+function override(n,props){if(!n)return;let old=changed.get(n);if(!old){old=new Map();changed.set(n,old);}for(const [p,v] of Object.entries(props)){for(const prop of expands[p]||[p])if(!old.has(prop))old.set(prop,[n.style.getPropertyValue(prop),n.style.getPropertyPriority(prop)]);if(n.style.getPropertyValue(p)!==v||n.style.getPropertyPriority(p)!=='important')imp(n,p,v);}}
+function restore(n){const old=changed.get(n);if(!old)return;for(const [p,[v,priority]] of old){if(v)n.style.setProperty(p,v,priority);else n.style.removeProperty(p);}changed.delete(n);}
+function restoreAll(){clearReveal();clearFallback();for(const n of [...changed.keys()])restore(n);document.body.classList.remove('stsd-reading');}
+function report(t){lastStatus=t;if(status)status.textContent=/操作失败|正在|不存在|静态格式化|只读原文|生成中|未找到|暂未就绪|HTML 小剧场/.test(t)?t:'';if(drawerStatus)drawerStatus.textContent=t;if(settingStatus)settingStatus.textContent=t;}
+function fail(err){console.error('[Story Directory]',err);report('操作失败：'+(err?.message||String(err)));try{globalThis.toastr?.error?.(lastStatus,'Story Directory');}catch{}if(dock&&!dock.hidden)update();}
+function generating(){return document.body?.getAttribute('data-generating')==='true';}
+function load(){try{const d=JSON.parse(localStorage.getItem(NS+':'+key)||'{}');active=Number.isInteger(d.active)?d.active:-1;marks=new Set((Array.isArray(d.marks)?d.marks:[]).filter(Number.isInteger));}catch{active=-1;marks=new Set();}}
+function save(){try{localStorage.setItem(NS+':'+key,JSON.stringify({active,marks:[...marks]}));}catch{}}
+function sync(){const c=context();if(!Array.isArray(c?.chat))throw Error('尚未读取到聊天，请先打开角色聊天。');const k=chatKey(c);if(k!==key){exceptionFloors.clear();key=k;cached=[];page=0;load();}repeatedHeaders(c.chat);const names=characterNames(c), nameSig=JSON.stringify([...names].sort()), nextCache=[];let number=0;rows=c.chat.map((m,i)=>{const sig=[m?.mes,m?.name,m?.is_user,m?.is_system,m?.gen_finished,m?.extra?.model,m?.extra?.type,nameSig];const old=cached[i];const row=old&&sig.every((v,j)=>v===old.sig[j])?old.row:parseMessage(m,i,names);row.chapter=0;nextCache.push({sig,row});return row;});cached=nextCache;buildPairs();for(const row of rows)if(navigable(row))row.chapter=++number;if(!rows[active])active=-1;marks=new Set([...marks].filter(i=>rows[i]));return c;}
+function nativeNodes(id){return $$('#chat .mes[mesid="'+id+'"]').filter(n=>!n.parentElement?.closest('.mes[mesid]'));}
+function renderScore(n){return n.querySelectorAll('iframe').length*100+n.querySelectorAll('details,video,canvas').length*5;}
+function native(id){const nodes=nativeNodes(id);return nodes.reverse().sort((a,b)=>{const ar=renderScore(a),br=renderScore(b);return ar>0&&br>0&&hasRawHtml(a)!==hasRawHtml(b)?Number(hasRawHtml(a))-Number(hasRawHtml(b)):br-ar;})[0]||null;}
+function chapters(){const a=rows.filter(navigable);return a.length?a:rows.filter(r=>!r.isSystem||prefs.hide);}
+function update(){updateRenderMode();const r=rows[active];current.textContent=r?`${r.chapter?'第 '+r.chapter+' / '+chapters().length+' 章 · ':''}${r.title}`:'请选择章节';current.title=r?`#${r.id} ${r.title}`:'';if(pairMode&&r)current.textContent='U+C · '+current.textContent;if(modeSelect){modeSelect.value=pairMode?'pair':'char';modeSelect.disabled=busy;}floor.max=String(numberMode.value==='chapter'?chapters().length:Math.max(0,rows.length-1));if(root.activeElement!==floor)floor.value=r?String(numberMode.value==='chapter'?r.chapter:r.id):'';prev.disabled=busy||!chapters().some(x=>x.id<active);next.disabled=busy||!chapters().some(x=>x.id>active);mark.disabled=busy||!r;mark.textContent=marks.has(active)?'★':'☆';mark.title=marks.has(active)?'取消收藏':'收藏';}
+function resultsForDrawer(){const q=search.value;return rows.filter(r=>(filter.value!=="hide"||r.isSystem)&&matches(r,q,/^#\d+$/.test(q.trim())?'all':filter.value,marks));}
+function render(){const results=resultsForDrawer();const max=Math.max(0,Math.ceil(results.length/pageSize)-1);page=Math.max(0,Math.min(page,max));list.replaceChildren();for(const r of results.slice(page*pageSize,(page+1)*pageSize)){const b=btn('',()=>jump(r.id),'item');b.disabled=busy;b.setAttribute('aria-current',String(selectedIds().includes(r.id)));b.append(e('span','meta',`${r.chapter?'第 '+r.chapter+' 章 · ':''}#${r.id} · ${r.isUser?'U':r.isChar?'C':'系统'}${pairMode&&r.isChar&&pairByChar.has(r.id)?' + U #'+pairByChar.get(r.id):''}${r.isSystem?' · Hide':''}${r.theater?' · 小剧场':''}${marks.has(r.id)?' · ★':''}`),e('strong','',r.title));list.append(b);}if(!results.length)list.append(e('p','','没有匹配的楼层'));count.textContent=`${chapters().length} 章 / ${rows.length} 楼 · ${results.length} 条`;pager.textContent=`${page+1} / ${max+1}`;backPage.disabled=page===0;forwardPage.disabled=page===max;update();}
+function openDrawer(){drawer.hidden=false;const idx=resultsForDrawer().findIndex(r=>r.id===active);if(idx>=0)page=Math.floor(idx/pageSize);render();list.scrollTop=0;}
+function closeDrawer(){drawer.hidden=true;}
+const actions='#chat .mes_buttons,#chat .mes_edit_buttons,#chat .mes_edit,#chat .swipe_left,#chat .swipe_right,#chat .swipeRightBlock,#chat .swipe_left_block,#form_sheld,#send_form';
+function layout(){const sh=$('#sheld'),ch=$('#chat');if(!ch)throw Error('未找到酒馆原生 #chat 容器');document.body.classList.add('stsd-reading');ensureLayer();if(sh)override(sh,{position:'fixed',inset:'0',width:'100%','max-width':'none',height:'100dvh','max-height':'none',margin:'0',transform:'none',display:'flex','flex-direction':'column','z-index':'2147482000'});override(ch,{position:sh?'relative':'fixed',inset:sh?'auto':'0',flex:'1 1 auto','min-height':'0',height:sh?'auto':'100dvh','max-height':'none',width:'100%','max-width':'900px',margin:'0 auto',padding:`calc(${Math.max(52,Math.ceil(dock.getBoundingClientRect().height)+12)}px + env(safe-area-inset-top,0px)) 8px calc(${Math.max(56,Math.ceil(turnbar.getBoundingClientRect().height)+12)}px + env(safe-area-inset-bottom,0px))`,'box-sizing':'border-box','overflow-y':'auto','overscroll-behavior':'contain','z-index':sh?'auto':'2147482000'});for(const n of $$('#top-bar,#form_sheld,#send_form,#extensionsMenu'))override(n,{display:'none'});for(const n of [$('#extensions_settings2'),$('#extensions_settings')]){const panel=n?.closest('.drawer-content');if(panel&&!panel.contains(ch))override(panel,{display:'none'});}}
+// The prompt exclusion flag is read only. Reveal only the selected native message and its standard wrappers.
+function revealHidden(n,display){const st=getComputedStyle(n);const props={};if(st.display==='none')props.display=display;if(st.visibility!=='visible')props.visibility='visible';if(Number(st.opacity)===0)props.opacity='1';if(st.contentVisibility==='hidden')props['content-visibility']='visible';if(st.maxHeight==='0px')props['max-height']='none';if(st.height==='0px'&&st.overflowY==='hidden'){props.height='auto';props['overflow-y']='visible';}if(Object.keys(props).length){revealed.add(n);override(n,props);}}
+// Do not reveal all .mes_text descendants. Renderers can deliberately retain hidden source copies.
+function visibleBox(n){if(!n)return false;const st=getComputedStyle(n);return st.display!=='none'&&st.visibility==='visible'&&Number(st.opacity)!==0&&st.contentVisibility!=='hidden'&&n.getClientRects().length>0&&n.getBoundingClientRect().height>1;}
+function outerBodies(node){return $$('.mes_text',node).filter(n=>!n.parentElement?.closest('.mes_text'));}
+function bodyHasContent(n){return !!(n.textContent.trim()||n.querySelector('iframe,img,video,svg,details,canvas'));}
+// A renderer can append a second *entire* chapter inside the same .mes_text.
+// Detect repeated sibling ranges, not repeated individual words/paragraphs. Only hide
+// the earlier range when a long narrative matches and the later range has richer
+// rendered content (without the leaked HTML source). Never rewrite the chat or iframe.
+const SOURCE_HTML=/<\s*(?:!doctype\s+html|\/?(?:html|head|body|script|style)\b)/i;
+function hasRawHtml(n){return SOURCE_HTML.test(n.textContent||'');}
+// Full HTML source in a native code block can indicate a renderer has not run.
+// Ordinary code samples and plain-text theaters are not treated as frontends.
+function pendingHtml(node){
+ if(!node?.isConnected)return false;
+ return [...node.querySelectorAll('.mes_text pre, .mes_text code')].some(n=>{
+   const t=n.textContent||'';
+   return visibleBox(n)&&/<(?:!doctype\s+html|html\b|body\b)/i.test(t)&&/<\/body\s*>/i.test(t);
+ });
+}
+function narrative(n){
+ const excluded='pre,code,script,style,iframe,details,button,input,textarea,select,svg,video,audio,template';
+ const walker=document.createTreeWalker(n,NodeFilter.SHOW_TEXT,{acceptNode(t){return t.parentElement?.closest(excluded)?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT;}});
+ let out='',t;while((t=walker.nextNode())){out+=t.data;if(out.length>50000)break;}
+ return out.replace(/\s+/g,'').trim();
+}
+function hideDuplicate(n){if(duplicateHidden.has(n))return;duplicateHidden.add(n);override(n,{display:'none'});}
+function commonPrefix(a,b){let i=0,limit=Math.min(a.length,b.length);while(i<limit&&a.charCodeAt(i)===b.charCodeAt(i))i++;return i;}
+function duplicateRanges(parent){
+ if(!parent||parent.matches('pre,code,details,iframe,script,style')||parent.closest('pre,code,details,iframe'))return false;
+ // Do not conceal a range if doing so would leave meaningful direct text nodes behind.
+ if([...parent.childNodes].some(n=>n.nodeType===Node.TEXT_NODE&&n.data.trim()))return false;
+ const children=[...parent.children].filter(n=>!duplicateHidden.has(n)&&!n.matches('script,style,template')&&getComputedStyle(n).display!=='none');
+ if(children.length<2||children.length>180)return false;
+ const items=children.map(n=>({n,text:narrative(n),raw:hasRawHtml(n)?1:0,rich:renderScore(n)+(n.matches('iframe,details,video,canvas')?5:0)}));
+ const combine=(start,end)=>{let text='',raw=0,rich=0;for(let i=start;i<end;i++){text+=items[i].text;raw+=items[i].raw;rich+=items[i].rich;}return {text,raw,rich};};
+ for(let i=0;i<items.length-1;i++){
+   const first=items[i].text;if(first.length<3)continue;
+   for(let j=i+1;j<items.length;j++){
+     const anchor=items[j].text;const anchorLen=Math.min(32,first.length,anchor.length);
+     if(anchorLen<3||first.slice(0,anchorLen)!==anchor.slice(0,anchorLen))continue;
+     const a=combine(i,j),b=combine(j,items.length);
+     if(!a.raw||b.raw>=a.raw||!b.rich)continue;
+     const overlap=commonPrefix(a.text,b.text);
+     // Require a substantial match covering the later narrative. A repeated heading,
+     // short quote or deliberate refrain alone does not qualify.
+     if(overlap<180||overlap<a.text.length*.9||overlap<b.text.length*.9)continue;
+     for(let k=i;k<j;k++)hideDuplicate(items[k].n);
+     return true;
+   }
+ }
+ return false;
+}
+function pruneDuplicateBodies(node){if(!prefs.dedupe)return;
+ if(!node?.isConnected)return;
+ // Include outer body siblings, then descend into native body wrappers. Avoid iframe
+ // documents, collapsed theaters, and arbitrary code/HTML inside them.
+ const bodies=outerBodies(node).filter(n=>visibleBox(n)&&bodyHasContent(n));
+ for(const parent of new Set(bodies.map(n=>n.parentElement)))if(parent&&node.contains(parent))duplicateRanges(parent);
+ const visit=(n,depth)=>{if(depth>5||duplicateHidden.has(n)||n.matches('pre,code,details,iframe,script,style,template')||getComputedStyle(n).display==='none')return;duplicateRanges(n);for(const child of [...n.children])if(child.children.length)visit(child,depth+1);};
+ for(const body of bodies)visit(body,0);
+}
+function scheduleDuplicateCheck(){scheduleVerification();clearTimeout(duplicateTimer);const token=session,id=active;duplicateTimer=setTimeout(()=>{if(reading&&!busy&&session===token&&active===id&&fallbackId!==id){for(const floorId of selectedIds(id)){const node=native(floorId);if(node?.classList.contains('stsd-selected'))try{if(!readableNative(node)){report('原生渲染暂未就绪，可从目录重试');}else if(lastStatus==='原生渲染暂未就绪，可从目录重试'){report('原生渲染已就绪');}for(const body of outerBodies(node)){if(revealed.has(body)&&!narrative(body)&&$$('iframe,details,canvas',node).some(n=>!body.contains(n)&&visibleBox(n))){restore(body);revealed.delete(body);}}pruneDuplicateBodies(node);}catch(err){console.warn('[Story Directory] duplicate cleanup skipped:',err);}}}},100);}
+function prepareNative(node){
+ const nodes=new Set(Array.isArray(node)?node:[node]);
+ clearFallback();layout();
+ for(const n of $$('#chat .mes[mesid]').filter(n=>!n.parentElement?.closest('.mes[mesid]'))){if(nodes.has(n)){restore(n);n.classList.add('stsd-selected');revealHidden(n,'flex');}else{n.classList.remove('stsd-selected');override(n,{display:'none'});}}
+ for(const n of $$(actions+',#chat #show_more_messages'))override(n,{display:'none'});
+}
+// Recognize real visible output even if a theme replaces .mes_text with an iframe,
+// sibling container, or display:contents wrapper. Never expose its hidden source.
+function readableNative(node){
+ if(!node?.isConnected)return false;
+ const scope=node.querySelector('.mes_block')||node;
+ for(const n of $$('.mes_text,iframe,details,img,video,canvas,svg',scope)){
+   if(n.matches('.mes_text')&&!bodyHasContent(n))continue;
+   if(visibleBox(n))return true;
+ }
+ const walker=document.createTreeWalker(scope,NodeFilter.SHOW_TEXT);
+ let t,seen=0;
+ while((t=walker.nextNode())&&seen++<1500){
+   const el=t.parentElement;if(!t.data.trim()||!el||el.closest('script,style,template,pre,code,button,.mes_buttons,.ch_name,.timestamp,.mesIDDisplay,.mes_reasoning,.mes_bias'))continue;
+   if(getComputedStyle(el).visibility!=='visible')continue;
+   const range=document.createRange();range.selectNodeContents(t);
+   if([...range.getClientRects()].some(r=>r.width>0&&r.height>0))return true;
+ }
+ return false;
+}
+function focusNative(id){
+ const ids=selectedIds(id),nodes=ids.map(native);if(nodes.some(n=>!n))throw Error(`原生楼层 #${ids.filter((_,i)=>!nodes[i]).join(' / #')} 未加载`);
+ clearReveal();prepareNative(nodes);
+ for(const node of nodes){
+ if(prefs.ghost&&rows[Number(node.getAttribute('mesid'))]?.isSystem){
+  for(const icon of node.querySelectorAll('.ch_name .fa-ghost,.ch_name .mes_ghost,.ch_name .is_system,.mes_ghost:not(.mes),.ch_name .icon-svg-ghost')){
+   if(icon.closest('.mes_text')||icon.textContent.trim()||icon.querySelector('.mes_text'))continue;
+   revealed.add(icon);override(icon,{display:'none'});
+  }
+ }
+ if(prefs.font)for(const b of node.querySelectorAll('.mes_text,.mes_text :is(p,li,blockquote,span):not(pre *,code *,button *,svg *)')){revealed.add(b);override(b,{"font-size":prefs.font+"px"});}
+ // Only reveal standard wrappers when no actual rendered output is visible.
+ if(!readableNative(node)){
+   const bodies=outerBodies(node),block=node.querySelector('.mes_block');
+   if(block)revealHidden(block,'block');
+   if(!readableNative(node)&&bodies.length===1&&!node.querySelector('iframe')){
+     revealHidden(bodies[0],'block');
+   }
+ }
+ // Duplicate detection is optional presentation cleanup, never a condition of native rendering.
+ try{pruneDuplicateBodies(node);}catch(err){console.warn('[Story Directory] duplicate cleanup skipped:',err);}
+ // A zero-size .mes_text can be intentional or temporary. Keep the native node mounted.
+ }
+ return nodes[nodes.length-1];
+}
+// Independent reader surface: no reliance on #chat visibility, scroll position, or lazy loading.
+// Native formatter returns the host's sanitized HTML. Keep it in a separate shadow tree,
+// remove active elements, never evaluate scripts, and keep a literal-text fallback.
+function focusFallback(id){
+ clearReveal();clearFallback();
+ const c=context(),ids=selectedIds(id);if(ids.some(i=>!c?.chat?.[i]))throw Error('楼层不存在');
+ try{layout();for(const n of $$('#chat .mes[mesid]')){n.classList.remove('stsd-selected');override(n,{display:'none'});}for(const n of $$(actions+',#chat #show_more_messages'))override(n,{display:'none'});override($('#chat'),{display:'none'});}catch(err){console.warn('[Story Directory] fallback layout:',err);}
+ const panel=e('section','surface','');panel.id='stsd-fallback-message';panel.setAttribute('aria-label','只读章节');
+ Object.assign(panel.style,{position:'absolute',top:`calc(${Math.max(52,Math.ceil(dock.getBoundingClientRect().height)+12)}px + env(safe-area-inset-top,0px))`,bottom:`calc(${Math.max(56,Math.ceil(turnbar.getBoundingClientRect().height)+12)}px + env(safe-area-inset-bottom,0px))`,left:'max(6px, calc((100% - 900px)/2))',right:'max(6px, calc((100% - 900px)/2))',zIndex:'1',overflowY:'auto',overflowX:'hidden',padding:'12px',pointerEvents:'auto',overscrollBehavior:'contain',touchAction:'pan-y'});
+ const note=e('p','meta','');panel.append(note);
+ let allFormatted=true;for(const messageId of ids){const m=c.chat[messageId];if(ids.length>1)panel.append(e('p','meta',`${rows[messageId].isUser?'U · 用户':'C · 角色'} #${messageId}`));
+ const body=e('div');const inner=body.attachShadow({mode:'open'});const style=e('style','',`:host{display:block;min-width:0;overflow-wrap:anywhere;color:inherit;font:inherit;line-height:1.75}*{box-sizing:border-box;max-width:100%} .content{white-space:normal;overflow-wrap:anywhere} .literal{white-space:pre-wrap} pre{white-space:pre-wrap;overflow-wrap:anywhere} img,video{height:auto} details{margin:.6em 0} summary{cursor:pointer} a{color:inherit}`);inner.append(style);const text=e('div','content');inner.append(text);panel.append(body);
+ fallbackMode='text';const raw=sourceText(m);body.style.fontSize='var(--story-size,16px)';body.style.fontFamily='var(--story-font,system-ui)';inner.append(e('style','', '.content,.content :is(p,li,span,blockquote){font-size:inherit!important}'));
+ if(!m.is_system&&typeof c?.messageFormatting==='function')try{
+   {const html=renderReadOnly(c,messageId,()=>c.messageFormatting(raw,m.name,Boolean(m.is_system),Boolean(m.is_user),messageId,{},false));if(typeof html==='string'&&html.trim()){
+     const tpl=document.createElement('template');tpl.innerHTML=html;
+     for(const n of tpl.content.querySelectorAll('script,iframe,frame,object,embed,form,input,button,textarea,select,link,meta,base,style'))n.remove();
+     for(const n of tpl.content.querySelectorAll('*')){for(const a of [...n.attributes])if(/^on/i.test(a.name)||a.name==='srcdoc'||/^(href|src|xlink:href)$/i.test(a.name)&&/^\s*javascript:/i.test(a.value))n.removeAttribute(a.name);if(n.tagName==='A'){n.removeAttribute('href');n.removeAttribute('target');}}
+     for(const n of tpl.content.querySelectorAll('pre,code')){if(/<\s*(?:!doctype|html|script|style)\b/i.test(n.textContent)||/(?:\.[\w-]+\s*\{[^}]*[;:][^}]*\})/.test(n.textContent)){const target=n.closest('pre')||n;target.replaceWith(e('p','meta','[动态小剧场代码已省略；请重试原生渲染]'));}}
+     text.append(tpl.content);if(text.textContent.trim()||text.querySelector('img,video,details,svg'))fallbackMode='formatted';
+   }}
+ }catch(err){console.warn('[Story Directory] formatter fallback:',err);nativeIssue+='; formatter-error';}
+ if(fallbackMode==='text'){text.replaceChildren();text.classList.add('literal');text.textContent=stripThinking(raw)||'该楼层没有可读取的正文';
+ if(m.is_system&&!m.mes)text.prepend('原消息缺少 mes，仅有显示内容。\n');
+ if(m.is_system&&m.mes&&!staticReading){
+   // Rebuild passive formatting only when the whole source survives.
+   try{
+    const tpl=e('template');tpl.innerHTML=stripThinking(raw);
+    for(const details of tpl.content.querySelectorAll('details')){details.replaceWith(...details.childNodes);}
+    const safe=new Set('P BR DIV SPAN STRONG B I EM U S BLOCKQUOTE H1 H2 H3 H4 H5 H6 UL OL LI HR PRE CODE RUBY RT'.split(' '));
+    if([...tpl.content.querySelectorAll('*')].every(n=>safe.has(n.tagName))){
+     for(const n of tpl.content.querySelectorAll('*'))for(const a of [...n.attributes])n.removeAttribute(a.name);
+     if(tpl.content.childNodes.length&&comparable(tpl.content.textContent)&&comparable(tpl.content.textContent)===comparable(storyText(m)))text.replaceChildren(tpl.content);
+    }
+   }catch{}
+ }}
+ if(fallbackMode==='formatted'&&!comparable(text.textContent).includes(comparable(storyText(m)))&&!text.querySelector('video,img')){
+   text.classList.add('literal');text.textContent=stripThinking(raw);fallbackMode='text';
+ }
+ foldHeader(text,messageId,true);
+ if(fallbackMode!=='formatted')allFormatted=false;}fallbackMode=allFormatted?'formatted':'text';
+ note.textContent=`#${ids.join(' / #')}${rows[id]?.isSystem?' · Hide':''} · ${fallbackMode==='formatted'?'酒馆静态格式化（动态脚本未运行）':'原文模式（原生渲染不可用）'} · 不改变 Hide 状态`;
+ fallbackNode=panel;fallbackId=id;root.append(panel);panel.scrollTop=0;
+}
+// One temporary native historical node at a time. Never push/splice chat or execute /hide or /unhide.
+let temporaryNode=null;const temporaryNodes=new Set();
+function removeTemporary(keepId=-1){
+ const keep=new Set(Array.isArray(keepId)?keepId:[keepId]);
+ for(const node of temporaryNodes){if(keep.has(Number(node.getAttribute('mesid'))))continue;
+   for(const n of [...changed.keys()])if(n===node||node.contains(n)){restore(n);revealed.delete(n);}
+   node.remove();temporaryNodes.delete(node);if(temporaryNode===node)temporaryNode=null;
+ }
+}
+function renderReadOnly(c,id,fn){
+ // The host's first-greeting formatter can synchronously replace chat[0].mes.
+ // Preserve the original text in the same JS turn, even if native rendering throws.
+ const m=c.chat[id], raw=m.mes;
+ try{return fn();}finally{if(id===0&&c.chat[id]===m&&m.mes!==raw)m.mes=raw;}
+}
+async function loadNative(id,valid){
+ if(native(id))return native(id);
+ const c=context(),ch=$('#chat'),m=c?.chat?.[id];
+ if(!m||!ch)throw Error('楼层数据或聊天容器不可用');
+ if(typeof c.updateMessageElement!=='function'&&typeof c.addOneMessage!=='function')throw Error('当前酒馆未提供单楼层渲染接口');
+ const before=new Set($$('.mes[mesid]',ch));
+ let created=null;
+ try{
+   // Clone only the target message, retain its real ID and system flag.
+   const copy=structuredClone(m);if(copy.is_system&&copy.mes&&copy.extra)delete copy.extra.display_text;
+   const result=await renderReadOnly(c,id,()=>typeof c.updateMessageElement==='function'
+     ?c.updateMessageElement(copy,{messageId:id})
+     :c.addOneMessage(copy,{forceId:id,scroll:false,showSwipes:false}));
+   created=result instanceof Element?result:result?.[0];
+   if(!(created instanceof Element))created=native(id);
+   if(!created||before.has(created)||!created.matches('.mes')||Number(created.getAttribute('mesid'))!==id)throw Error('原生渲染没有返回正确的楼层');
+   if(!valid())throw Error('阅读已结束');
+   // Maintain native structure and IDs, then let history-render listeners enhance it.
+   const following=$$('.mes[mesid]',ch).find(n=>n!==created&&Number(n.getAttribute('mesid'))>id);
+   if(following){if(created.nextElementSibling!==following||created.parentNode!==ch)ch.insertBefore(created,following);}
+   else if(created.parentNode!==ch)ch.append(created);
+   temporaryNode=created;temporaryNodes.add(created);
+   return created;
+ }catch(err){
+   if(valid()&&created instanceof Element&&!before.has(created)&&created.matches('.mes')&&Number(created.getAttribute('mesid'))===id)created.remove();
+   if(temporaryNode===created)temporaryNode=null;temporaryNodes.delete(created);
+   if(valid())for(const n of $$('.mes[mesid]',ch))if(!before.has(n)&&Number(n.getAttribute('mesid'))===id)n.remove();
+   throw err;
+ }
+}
+function nativeUnavailable(id,reason){
+ clearReveal();clearFallback();layout();
+ for(const n of $$('#chat .mes[mesid]')){n.classList.remove('stsd-selected');override(n,{display:'none'});}
+ const panel=e('section','surface','');panel.id='stsd-fallback-message';
+ Object.assign(panel.style,{position:'absolute',top:`calc(${Math.max(52,Math.ceil(dock.getBoundingClientRect().height)+12)}px + env(safe-area-inset-top,0px))`,bottom:`calc(${Math.max(56,Math.ceil(turnbar.getBoundingClientRect().height)+12)}px + env(safe-area-inset-bottom,0px))`,left:'max(6px, calc((100% - 900px)/2))',right:'max(6px, calc((100% - 900px)/2))',overflowY:'auto',padding:'16px',pointerEvents:'auto'});
+ panel.append(e('h3','','原生渲染暂未就绪'),e('p','','没有自动切换成静态正文，以免丢失美化和小剧场。'),e('p','meta',reason||'请重试加载。'),btn('重试原生渲染',()=>selectRenderMode(false)),btn('纯文字备用阅读',()=>selectRenderMode(true)));
+ fallbackNode=panel;fallbackId=id;fallbackMode='pending';root.append(panel);
+}
+function focusFloor(id){try{focusNative(id);checkHidden(id);if(fallbackNode)return false;
+ for(const i of selectedIds(id))for(const b of outerBodies(native(i)))foldHeader(b,i);
+ jumpRoute='native';return true;}catch(err){nativeIssue=err?.message||String(err);focusFallback(id);jumpRoute='native-unavailable';return false;}}
+function exit(){exceptionFloors.clear();clearTimeout(verifyTimer);verifyTimer=null;session++;reading=false;busy=false;applyNight();clearTimeout(duplicateTimer);restoreAll();removeTemporary();$$('#chat .stsd-selected').forEach(n=>n.classList.remove('stsd-selected'));closeDrawer();dock.hidden=true;turnbar.hidden=true;positionLaunch();layerOff();const ch=$('#chat');if(ch)ch.scrollTop=previousScroll;report('已退出阅读模式');}
+async function start(){if(reading){openDrawer();return;}if(busy){report('正在打开阅读器');return;}try{sync();if(!rows.length)throw Error('请先打开有消息的聊天');if(generating())throw Error('酒馆当前报告正在生成，请结束后重试');if(!$('#chat'))throw Error('未找到原生聊天容器');previousScroll=$('#chat').scrollTop;reading=true;session++;applyNight();launch.hidden=true;dock.hidden=false;turnbar.hidden=false;layerOn();report('正在准备阅读…');filter.value=rows.some(included)?'chars':'all';search.value='';let target=rows[active]&&included(rows[active])?rows[active]:null;if(!target){const a=chapters();target=[...a].reverse().find(r=>native(r.id))||a[a.length-1];}if(!target){filter.value='all';target=rows[0];}layout();render();await jump(target.id);}catch(err){if(reading)exit();fail(err);}}
+async function jump(id){
+ if(!reading)return;if(busy){report('正在加载楼层，请稍候，或退出阅读。');return;}
+ clearTimeout(verifyTimer);verifyTimer=null;sync();if(!Number.isInteger(id)||!rows[id]){report('楼层不存在（从 0 开始）');return;}
+ id=canonical(id);const ids=selectedIds(id);
+ if(generating()){exit();fail(Error('生成中，已退出阅读'));return;}
+ const token=session,k=key,oldActive=active;const valid=()=>reading&&token===session&&chatKey(context())===k;
+ busy=true;attemptedId=id;jumpRoute='loading';nativeIssue='none';report(`正在加载 #${id}…`);update();for(const b of list.querySelectorAll('button'))b.disabled=true;
+ try{
+   // Static mode is explicitly selected and persistent; it never mounts native history.
+   if(staticReading){
+     removeTemporary();focusFallback(id);active=id;save();applyNight();closeDrawer();
+     report(`#${id} · ${fallbackMode==='formatted'?'静态格式化':'只读原文'}（手动选择 · 持续阅读）`);
+     return;
+   }
+   clearFallback();removeTemporary(ids);
+   const before=new Set($$('#chat .mes[mesid]'));let added=false;
+   for(const floorId of ids){
+     if(!valid())return;
+     for(let pass=0;valid()&&!native(floorId)&&pass<(prefs.retry?2:1);pass++){
+       try{await loadNative(floorId,valid);added=true;break;}
+       catch(err){nativeIssue=err?.message||String(err);if(!pass&&prefs.retry)await delay(180);}
+     }
+   }
+   if(!valid())return;
+   // Reveal the selected unit before notifying renderers, including cached messages
+   // that have never received their HTML frontend. Do not re-render a ready iframe.
+   const nodes=ids.map(native).filter(Boolean);
+   clearReveal();prepareNative(nodes);
+   const needsHtml=nodes.some(n=>!n.querySelector('iframe')&&pendingHtml(n));
+   if(added||needsHtml){
+     const c=context(),event=(c.eventTypes||c.event_types||{}).MORE_MESSAGES_LOADED;
+     if(event&&typeof c.eventSource?.emit==='function')try{await Promise.race([Promise.resolve(c.eventSource.emit(event)),delay(1800)]);}catch(err){console.warn('[Story Directory] history rendering listener:',err);}
+     if(!valid())return;
+     for(const floorId of ids)for(const n of nativeNodes(floorId))if(!before.has(n))temporaryNodes.add(n);
+   }
+   if(!valid())return;
+   if(generating()){exit();return;}
+   if(prefs.retry&&ids.some(i=>native(i)&&wrongBody(native(i),i))){
+    await delay(220);
+    if(!valid())return;
+    // Replace only a node owned by this session. Never remove the user's original.
+    for(const i of ids){
+     const node=native(i);
+     if(!temporaryNodes.has(node)||!wrongBody(node,i)||node.querySelector('iframe,video,canvas'))continue;
+     removeTemporary(ids.filter(j=>j!==i));
+     try{await loadNative(i,valid);}catch{}
+     if(!valid())return;
+    }
+   }
+   if(!valid())return;
+   if(generating()){exit();return;}
+   const original=focusFloor(id);active=id;save();applyNight();if($('#chat'))$('#chat').scrollTop=0;closeDrawer();
+   report(`${rows[id].chapter?'第 '+rows[id].chapter+' / '+chapters().length+' 章 · ':''}#${id}${rows[id].isSystem?' · Hide':''} · ${original?(ids.some(i=>{const n=native(i);return n&&!n.querySelector('iframe')&&pendingHtml(n);})?'原生渲染 · HTML 小剧场未完成（检查渲染深度）':'原生渲染'):fallbackMode==='pending'?'原生渲染暂未就绪':fallbackMode==='formatted'?'静态格式化':'只读原文'}`);
+ }catch(err){if(valid()){try{focusFallback(id);active=id;save();applyNight();closeDrawer();report('#'+id+' · 原生异常，已显示目标楼层全文');}catch{openDrawer();fail(err);}}}
+ finally{if(token===session){busy=false;render();scheduleDuplicateCheck();}}
+}
+function step(dir){const a=chapters();const r=dir<0?[...a].reverse().find(x=>x.id<active):a.find(x=>x.id>active);if(r)return jump(r.id);}
+function buildUI(){
+ root=shadowHost('stsd-root',document.body,true);launch=btn('📖 小说阅读',start,'surface launch');
+ dock=e('section','surface dock');dock.hidden=true;current=e('span','current','请选择章节');
+ nightToggle=btn('☾',toggleNight,'night-toggle');dock.append(btn('☰ 目录',openDrawer),current,nightToggle,btn('退出',exit));
+ turnbar=e('section','surface turnbar');turnbar.hidden=true;status=e('div','status','');status.setAttribute('aria-live','polite');
+ const turns=e('div','turns');prev=btn('← 上一章',()=>step(-1));next=btn('下一章 →',()=>step(1));turns.append(prev,next);turnbar.append(status,turns);
+ drawer=e('section','surface drawer');drawer.hidden=true;const head=e('div','head');head.append(e('strong','','章节目录'),btn('关闭',closeDrawer),btn('退出',exit));
+ const filters=e('div','filters');search=e('input','grow');search.type='search';search.placeholder='标题 / 正文 / #楼层';filter=e('select');for(const [value,text] of [['chars','小说章节'],['hide','Hide 楼层'],['all','全部楼层'],['theater','小剧场'],['marks','收藏']]){const o=e('option','',text);o.value=value;filter.append(o);}search.addEventListener('input',()=>{page=0;render();list.scrollTop=0;});filter.addEventListener('change',()=>{page=0;render();list.scrollTop=0;});filters.append(search,filter);
+ const modeRow=e('div','row');const modeLabel=e('label','meta','阅读方式');modeLabel.htmlFor='stsd-read-mode';modeSelect=e('select','grow');modeSelect.id='stsd-read-mode';modeSelect.setAttribute('aria-label','阅读方式');for(const [v,t] of [['char','单楼层（默认 C）'],['pair','U+C 合读']]){const o=e('option','',t);o.value=v;modeSelect.append(o);}modeSelect.value=pairMode?'pair':'char';modeSelect.addEventListener('change',()=>setPairMode().catch(fail));modeRow.append(modeLabel,modeSelect);
+ const sub=e('div','jumpbar');floor=e('input','floor');floor.type='number';floor.min='0';floor.inputMode='numeric';floor.setAttribute('aria-label','楼层');floor.addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();jumpNumber();}});mark=btn('☆',()=>{if(active>=0){marks.has(active)?marks.delete(active):marks.add(active);save();update();}});numberMode=e('select');numberMode.setAttribute('aria-label','跳转方式');
+ for(const [v,t] of [['floor','楼层 #'],['chapter','章节']]){const o=e('option','',t);o.value=v;numberMode.append(o);}
+ numberMode.onchange=()=>{floor.value='';floor.min=numberMode.value==='chapter'?'1':'0';floor.max=String(numberMode.value==='chapter'?chapters().length:rows.length-1);floor.focus();};
+ sub.append(numberMode,floor,btn('跳转',()=>jumpNumber()),mark);
+ const tools=e('div','tools');nativeModeButton=btn('原生阅读 / 重试',()=>selectRenderMode(false));nativeModeButton.title='保留原生美化并恢复原生阅读；再次点击可重试';staticModeButton=btn('纯文字备用阅读',()=>selectRenderMode(true));staticModeButton.title='不保留动态 HTML 小剧场；翻章及重新打开阅读器时记住此选择';tools.append(nativeModeButton,staticModeButton);updateRenderMode();
+ count=e('div','meta count');drawerStatus=e('div','drawerstatus');drawerStatus.setAttribute('aria-live','polite');list=e('div','list');pager=e('span','meta');const footer=e('div','row space footer');backPage=btn('上一页',()=>{page--;render();list.scrollTop=0;});forwardPage=btn('下一页',()=>{page++;render();list.scrollTop=0;});footer.append(backPage,pager,forwardPage);const config=e('details','options');config.append(e('summary','','阅读器设置'));settingsPanel(config,modeRow,tools);
+ drawer.append(head,filters,sub,config,count,drawerStatus,list,footer);positionLaunch();root.append(e('style','',optionsCSS));root.append(e('style','',nightCss),launch,dock,turnbar,drawer);applyNight();
+ // Keep reading padding correct if status or mobile viewport changes the bar height.
+ if(typeof ResizeObserver==='function'){const ro=new ResizeObserver(()=>{if(reading&&fallbackId<0)try{layout();}catch{}});ro.observe(dock);ro.observe(turnbar);}
+}
+
+// Explicit single-extension update. Never invoke the bulk updater or change Git remotes.
+let selfUpdating=false, selfUpdatePendingReload=false;
+async function updateOnlyThisPlugin(button, updateStatus, reloadButton){
+ if(selfUpdating||selfUpdatePendingReload)return;
+ if(reading||generating()){updateStatus.textContent='请先退出阅读或结束生成，再更新。';return;}
+ selfUpdating=true;button.disabled=true;button.textContent='正在更新本插件…';
+ updateStatus.textContent='正在连接酒馆服务端与 Git 仓库，不检查其他扩展。';
+ try{
+  const discovered=await fetch('/api/extensions/discover',{cache:'no-store',credentials:'same-origin'});
+  if(!discovered.ok)throw Error('无法读取本地扩展列表（HTTP '+discovered.status+'）');
+  const entries=await discovered.json();
+  if(!Array.isArray(entries))throw Error('酒馆返回的扩展列表格式不受支持');
+  const own=entries.filter(x=>typeof x?.name==='string' && /^third-party\/SillyTavern-Story-Directory-Test$/i.test(x.name) && ['local','global'].includes(x.type));
+  if(own.length!==1)throw Error('无法唯一识别本插件的 Git 安装目录，请使用标准仓库名称安装或手动更新');
+  const target=own[0];const extensionName=target.name.slice('third-party/'.length);
+  const c=context();let headers;
+  if(typeof c?.getRequestHeaders==='function')headers=c.getRequestHeaders();
+  else {const core=await import('/script.js');if(typeof core.getRequestHeaders!=='function')throw Error('当前酒馆版本未提供更新所需的请求接口');headers=core.getRequestHeaders();}
+  const response=await fetch('/api/extensions/update',{method:'POST',headers,credentials:'same-origin',body:JSON.stringify({extensionName,global:target.type==='global'})});
+  if(!response.ok){const detail=(await response.text()).trim().slice(0,300);throw Error('HTTP '+response.status+(detail?' · '+detail:''));}
+  const data=await response.json();
+  if(typeof data?.isUpToDate!=='boolean')throw Error('无法确认服务端更新结果，请查看终端日志');
+  let diskVersion='';
+  try{const res=await fetch('/scripts/extensions/'+target.name.split('/').map(encodeURIComponent).join('/')+'/manifest.json',{cache:'no-store',credentials:'same-origin'});if(res.ok){const manifest=await res.json();if(typeof manifest.version==='string')diskVersion=manifest.version;}}catch{}
+  const mismatch=diskVersion&&diskVersion!==VERSION;
+  if(data.isUpToDate&&diskVersion===VERSION){updateStatus.textContent='当前已是最新版本 v'+VERSION+'（当前 Git 分支）。';return;}
+  selfUpdatePendingReload=true;reloadButton.hidden=false;
+  updateStatus.textContent=(mismatch?'本地文件版本 v'+diskVersion+'，当前运行 v'+VERSION+'。':data.isUpToDate?'Git 仓库已是最新，请刷新确认运行版本。':'Git 更新成功。')+' 请在方便时刷新酒馆。';
+ }catch(err){console.error('[Story Directory] Single update failed',err);updateStatus.textContent='更新未确认：'+(err?.message||String(err))+'。请检查 Termux/GitHub 网络、权限或服务端日志；未请求更新其他扩展。';}
+ finally{selfUpdating=false;button.disabled=selfUpdatePendingReload;button.textContent=selfUpdatePendingReload?'等待刷新':'🔄 仅更新此插件';}
+}
+function entrances(){const settings=$('#extensions_settings2')||$('#extensions_settings');if(settings&&!$('#stsd-settings-host')){settingsRoot=shadowHost('stsd-settings-host',settings);const box=e('div','settings');settingStatus=e('span','status',lastStatus);const updateStatus=e('div','status');updateStatus.setAttribute('role','status');updateStatus.setAttribute('aria-live','polite');const reloadButton=btn('刷新酒馆以应用更新',()=>{if(reading||generating()){updateStatus.textContent='请先退出阅读或结束生成，再刷新。';return;}if(globalThis.confirm('刷新酒馆？请先保存未完成的编辑或输入。'))location.reload();});reloadButton.hidden=true;const updateButton=btn('🔄 仅更新此插件',()=>updateOnlyThisPlugin(updateButton,updateStatus,reloadButton));box.append(e('strong','',`剧情阅读器 · 测试版 v${VERSION}`),btn('📖 进入小说阅读模式',start),settingStatus);const jumpSettings=btn('进入阅读设置',async()=>{await start();if(reading){openDrawer();root.querySelector('.drawer details').open=true;}});
+ const config=e('div');const dummy=e('div');settingsPanel(config,jumpSettings,dummy,[updateButton,updateStatus,reloadButton]);
+ box.append(config);settingsRoot.append(e('style','',optionsCSS),box);}const menu=$('#extensionsMenu');if(menu&&!$('#stsd-menu-host')){menuRoot=shadowHost('stsd-menu-host',menu);const m=e('div','menu');m.append(btn('📖 小说阅读 / Story Directory',start));menuRoot.append(m);}}
+function bind(){const c=context();if(!c?.eventSource?.on||bound===c.eventSource)return;bound=c.eventSource;const events=c.eventTypes||c.event_types||{};for(const n of ['CHAT_CHANGED','MESSAGE_DELETED','MESSAGE_EDITED','MESSAGE_SWIPED','MESSAGE_RECEIVED','MESSAGE_SENT','MORE_MESSAGES_LOADED'])if(events[n])bound.on(events[n],()=>{if(n==='CHAT_CHANGED'||n==='MESSAGE_DELETED'){if(reading)exit();cached=[];key='';if(n==='MESSAGE_DELETED'){marks.clear();active=-1;}}else if(reading&&!busy){clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>{try{sync();if(rows[active]){if(fallbackId!==active){const ns=selectedIds().map(native);if(ns.every(Boolean)&&ns.some(n=>!n.classList.contains('stsd-selected')))focusNative(active);else scheduleDuplicateCheck();}render();}}catch(err){exit();fail(err);}},100);}});}
+function observe(){const ch=$('#chat');if(ch!==observedChat){chatObserver?.disconnect();observedChat=ch;if(ch){chatObserver=new MutationObserver(records=>{
+ if(!reading||busy||fallbackId===active)return;
+ if(records.some(r=>r.type==='attributes'&&r.target.closest('.stsd-selected')))scheduleVerification();
+ if(records.some(r=>r.target===ch)){if(rows[active]){const ns=selectedIds().map(native);if(ns.every(Boolean)){try{if(ns.some(n=>!n.classList.contains('stsd-selected')))focusFloor(active);else scheduleDuplicateCheck();}catch(err){console.warn('[Story Directory] native refresh:',err);}}else scheduleVerification();}else{exit();report('聊天界面已变化，请重新进入阅读');}}
+ else if(records.some(r=>{const node=r.target.nodeType===Node.ELEMENT_NODE?r.target:r.target.parentElement;return node?.closest('.stsd-selected');}))scheduleDuplicateCheck();
+ });chatObserver.observe(ch,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:["open","class","style","hidden"]});}}}
+
+function boot(){try{if(!document.body)return;if(!root&&document.getElementById('stsd-root'))return;if(!root)buildUI();entrances();bind();observe();if(reading){ensureLayer();if(prefs.auto)applyNight();}if(reading&&generating()){exit();report('检测到酒馆生成，已退出阅读');}}catch(err){fail(err);}}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot,{once:true});else boot();
+setInterval(boot,1000);
+document.addEventListener('keydown',ev=>{if(reading&&ev.key==='Escape'){ev.preventDefault();if(!drawer.hidden)closeDrawer();else exit();}},true);
+document.addEventListener('click',ev=>{if(reading&&ev.target instanceof Element&&ev.target.closest(actions)){ev.preventDefault();ev.stopImmediatePropagation();}},true);
+})();
