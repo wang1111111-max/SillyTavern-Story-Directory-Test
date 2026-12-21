@@ -34,10 +34,18 @@ async function run(width){
  if(messageId===595)throw Error('历史接口不可用');
  if(messageId===597)return row(messageId,'<p>'+declaration+'</p><p>唯一内容甲</p>');
  if(messageId>5)return row(messageId,m.mes);if(!calls++)throw Error('模拟失败');return row(messageId,m.mes)}};
+ let ready;
+ if(width!==320){c.eventTypes={APP_READY:'ready'};c.eventSource={on(name,cb){if(name==='ready')ready=cb;}};}
+ const loader=d.createElement('div');loader.id='loader';d.body.append(loader);
  w.SillyTavern={getContext:()=>c};w.eval(source);await wait(10);
  const root=d.getElementById('stsd-root').shadowRoot,q=s=>root.querySelector(s),click=async el=>{assert(el);el.click();await wait(30)};
  const jump=async id=>{q('.jumpbar input').value=id;await click(q('.jumpbar button'));};
  const body=()=>[...root.querySelectorAll('#stsd-fallback-message div')].map(n=>n.shadowRoot?.querySelector('.content')?.textContent||'').join('');
+ assert(q('.launch').hidden);
+ if(ready)ready();await wait(40);assert(q('.launch').hidden);
+ loader.remove();w.dispatchEvent(new w.Event('resize'));
+ if(!ready){await wait(1100);w.dispatchEvent(new w.Event('resize'));}
+ assert.equal(d.querySelector('#stsd-menu-host').style.display,'none');
  assert(!q('.launch').hidden);assert.equal(parseFloat(q('.launch').style.left),width-124);
  assert.equal(d.querySelector('#extensionsMenu .list-group-item').textContent,'小说阅读');
  if(width===390)assert(q('.launch').openLayer);
@@ -69,13 +77,17 @@ async function run(width){
  await click(q('.tools button:last-child'));assert.equal(body(),'用户原文'+full);
  await click(q('.dock button:last-child'));assert.equal(JSON.stringify(chat),original);
  assert.equal(ghost.style.display,'');assert.equal(box.style.fontSize,'');assert.deepEqual([...ch.children],initial);assert.equal(ch.querySelector('details').open,false);assert.equal(ch.querySelector('[mesid="2"]').getAttribute('is_system'),'true');
- assert(!q('#stsd-fallback-message'));assert(initial.every(n=>!n.style.display));const settings=d.querySelector('#stsd-settings-host').shadowRoot;
+ assert(!q('#stsd-fallback-message'));assert(initial.every(n=>!n.style.display));const settings=d.querySelector('#stsd-controls').shadowRoot;
+ assert.equal(d.querySelectorAll('#stsd-settings-host.inline-drawer > .inline-drawer-header.inline-drawer-toggle').length,1);
+ assert.equal(settings.querySelectorAll('.settings > button').length,0);
+ assert.equal(q('.drawer').style.getPropertyValue('--fg'),'rgb(245,240,220)');
  assert.equal(settings.querySelectorAll('details.options').length,5);
- const parent=settings.querySelector('details.settings');assert(!parent.open);parent.open=true;
+ const parent=settings.querySelector('.settings');const pane=d.querySelector('#stsd-settings-host .inline-drawer-content');
+ assert.equal(pane.style.display,'none');await click(d.querySelector('#stsd-settings-host .inline-drawer-header'));assert.equal(pane.style.display,'block');
  assert.equal(parent.style.getPropertyValue('--fg'),'rgb(245, 240, 220)');
  assert(!q('.launch').hidden);
  if(width===390)assert(q('.launch').openLayer);
- await click(settings.querySelector('[data-pref=float]'));assert(q('.launch').hidden);assert(!q('.launch').openLayer);
+ await click(settings.querySelector('[data-pref=float]'));assert(q('.launch').hidden);assert(!q('.launch').openLayer);assert.equal(d.querySelector('#stsd-menu-host').style.display,'');
  await click(settings.querySelector('[data-pref=float]'));assert(!q('.launch').hidden);
  await click([...settings.querySelectorAll('button')].find(n=>n.textContent.includes('找回悬浮入口')));
  assert.equal(q('.launch').style.left,'12px');assert(!q('.launch').hidden);
@@ -87,7 +99,7 @@ async function run(width){
  w.fetch=async (url,opts)=>({ok:true,json:async()=>{
   if(url.endsWith('discover'))return ['SillyTavern-Story-Directory','SillyTavern-Story-Directory-Test'].map(n=>({name:'third-party/'+n,type:'local'}));
   if(url.endsWith('update')){target=JSON.parse(opts.body).extensionName;return {isUpToDate:true};}
-  return {version:'1.7.2'};
+  return {version:'1.7.3'};
  }});
  await click([...settings.querySelectorAll('button')].find(n=>n.textContent.includes('仅更新此插件')));
  assert.equal(target,'SillyTavern-Story-Directory-Test');
