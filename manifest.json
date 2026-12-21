@@ -1,5 +1,5 @@
 {
-  "display_name": "Story Directory Test / 剧情阅读器测试版",
+  "display_name": "Story Directory / 剧情阅读器",
   "loading_order": 99,
   "requires": [],
   "optional": [],
@@ -9,6 +9,6 @@
   "version": "1.7.7",
   "minimum_client_version": "1.13.0",
   "auto_update": false,
-  "homePage": "https://github.com/wang1111111-max/SillyTavern-Story-Directory-Test",
+  "homePage": "https://github.com/wang1111111-max/SillyTavern-Story-Directory",
   "dependencies": []
 }

@@ -68,7 +68,7 @@ async function run(width){
  await click(q('.launch'));assert(q('.launch').hidden);assert(!q('.launch').openLayer);assert(q('.count').hidden);await jump(2);await wait(310);
  if(process.argv[2]){await jump(593);console.log(width,'before',q('.current').textContent,ch.querySelector('.stsd-selected')?.textContent);return;}
  assert.equal(body(),full);assert.equal(q('.list').children.length,40);
- assert.equal(root.querySelectorAll('.drawer .settings-page details').length,5);
+ assert.equal(root.querySelectorAll('.drawer .settings-page details').length,4);
  await click(q('.turns button:last-child'));assert.equal(ch.querySelector('.stsd-selected').getAttribute('mesid'),'3');assert.equal(ch.querySelector('iframe'),frame);assert(!q('#stsd-fallback-message'));
  assert.equal(ghost.style.display,'none');
  assert.equal(white.style.color,'rgb(25, 30, 35)');
@@ -142,24 +142,22 @@ async function run(width){
  assert.equal(d.querySelectorAll('#stsd-settings-host.inline-drawer > .inline-drawer-header.inline-drawer-toggle').length,1);
  assert.equal(settings.querySelectorAll('.settings > button').length,0);
  assert.equal(q('.drawer').style.getPropertyValue('--fg'),'rgb(235,237,239)');
- assert.equal(settings.querySelectorAll('details.options').length,5);
+ assert.equal(settings.querySelectorAll('details.options').length,4);
  const parent=settings.querySelector('.settings');const pane=d.querySelector('#stsd-settings-host .inline-drawer-content');
  assert.equal(pane.style.display,'none');await click(d.querySelector('#stsd-settings-host .inline-drawer-header'));assert.equal(pane.style.display,'block');
  assert.equal(parent.style.getPropertyValue('--fg'),q('.drawer').style.getPropertyValue('--fg'));
  assert.equal(settings.querySelector('#stsd-read-mode').value,'pair');
  assert.equal(settings.querySelector('.tools button:last-child').getAttribute('aria-pressed'),'true');
- assert(!settings.querySelector('[data-pref=side],[data-pref=offset]'));
+ assert(!settings.querySelector('[data-pref=side],[data-pref=offset],[data-pref=ghost],[data-pref=users],[data-pref=hide]'));
  const drag=q('.launch');
  for(const [event,x,y] of [['pointerdown',width-40,620],['pointermove',80,220],['pointerup',80,220]])drag.dispatchEvent(new w.MouseEvent(event,{clientX:x,clientY:y,bubbles:true,composed:true}));
  await click(drag);assert(q('.dock').hidden);assert.equal(parseFloat(drag.style.left),64);
- const savedPrefs=JSON.parse(w.localStorage.getItem('st-story-dir-test:prefs'));assert(savedPrefs.px>0&&savedPrefs.px<1);
+ const savedPrefs=JSON.parse(w.localStorage.getItem('st-story-dir:prefs'));assert(savedPrefs.px>0&&savedPrefs.px<1);
  
  assert(!q('.launch').hidden);
  if(width===390)assert(q('.launch').openLayer);
  await click(settings.querySelector('[data-pref=float]'));assert(q('.launch').hidden);assert(!q('.launch').openLayer);assert.equal(d.querySelector('#stsd-menu-host').style.display,'');
  await click(settings.querySelector('[data-pref=float]'));assert(!q('.launch').hidden);
- await click([...settings.querySelectorAll('button')].find(n=>n.textContent.includes('找回悬浮入口')));
- assert.equal(q('.launch').style.left,'12px');assert(!q('.launch').hidden);
  w.innerHeight=310;w.dispatchEvent(new w.Event('resize'));assert(parseFloat(q('.launch').style.top)<266);
  root.host.remove();w.dispatchEvent(new w.Event('resize'));assert(root.host.isConnected);
  assert([...settings.querySelectorAll('button')].some(n=>n.textContent.includes('仅更新此插件')));
@@ -171,7 +169,7 @@ async function run(width){
   return {version:'1.7.7'};
  }});
  await click([...settings.querySelectorAll('button')].find(n=>n.textContent.includes('仅更新此插件')));
- assert.equal(target,'SillyTavern-Story-Directory-Test');
+ assert.equal(target,'SillyTavern-Story-Directory');
  console.log(width,'PASS');
  }finally{w.close()}
 }
