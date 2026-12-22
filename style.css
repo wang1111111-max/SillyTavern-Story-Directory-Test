@@ -1,2 +1,5 @@
 /* Isolated navigation UI lives in Shadow DOM. Native colors are never overridden. */
 #stsd-root::backdrop { background: transparent !important; pointer-events: none !important; }
+
+body.stsd-reading #chat > .mes[mesid]:not(.stsd-selected) { display:none !important; }
+body.stsd-reading #chat { scroll-behavior:auto !important; overflow-anchor:none !important; scroll-snap-type:none !important; }
